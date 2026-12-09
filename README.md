@@ -21,9 +21,9 @@ The controller bridge is now project-aware. One chat can keep `api` busy, switch
 - talk to Codex with voice notes and get local voice-note replies back
 - resume the same work later in your terminal with `codex resume`
 
-## Remote read-only MCP
+## Remote MCP
 
-Host the sync-only process on an always-on Mac mini and serve its filtered cache to OAuth clients at an HTTPS MCP endpoint. [Mac mini setup, migration and rollback](docs/mac-mini.md) covers preparation before cutover, launch agents, ChatGPT and Codex configuration, and end-to-end checks.
+Host the sync-only process on an always-on Mac mini and serve its filtered cache to OAuth clients at an HTTPS MCP endpoint. Optional text sending uses the same live session and requires a separate OAuth scope. [Mac mini setup, migration and rollback](docs/mac-mini.md) covers preparation before cutover, launch agents, ChatGPT and Codex configuration, and end-to-end checks.
 
 ## Install In Codex
 
@@ -98,9 +98,9 @@ want WhatsApp messages to control Codex.
 - `whatsapp_stop_sync` stops it.
 - Incoming events update `store.json`; no inbound event is forwarded to
   `codex app-server`.
-- The daemon has no outbound queue and cannot send WhatsApp messages.
+- Sending is disabled by default. When explicitly enabled on the mini, the daemon can submit authorized remote text sends while it is connected.
 - Cached chat listing and message reads keep working while it runs.
-- Stop sync-only mode before sending a message or requesting older history,
+- Stop sync-only mode before sending through the local stdio tool or requesting older history,
   because only one process may own the live WhatsApp session at a time.
 
 The process survives Codex restarts, but it is not registered as an operating

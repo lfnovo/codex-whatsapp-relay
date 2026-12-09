@@ -46,7 +46,7 @@ if (syncProcessStatus.running) {
   process.stdout.write("live_session_owner: sync-only\n");
   process.stdout.write(syncFreshnessLines(syncProcessStatus).join("\n") + "\n");
   process.stdout.write("codex_control: disabled\n");
-  process.stdout.write("outbound_messages: disabled\n");
+  process.stdout.write(`outbound_messages: ${syncProcessStatus.process.remoteSendEnabled ? "authorized_remote_only" : "disabled"}\n`);
   if (syncProcessStatus.process.whatsappUserId) {
     process.stdout.write(`user: ${syncProcessStatus.process.whatsappUserId}\n`);
   }

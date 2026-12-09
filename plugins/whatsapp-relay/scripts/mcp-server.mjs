@@ -114,7 +114,7 @@ function syncSummaryLines(processStatus) {
     `process_status: ${processStatus.process.status ?? "stopped"}`,
     `whatsapp_status: ${processStatus.process.whatsappStatus ?? "idle"}`,
     "codex_control: disabled",
-    "outbound_messages: disabled"
+    `outbound_messages: ${processStatus.process.remoteSendEnabled ? "authorized_remote_only" : "disabled"}`
   ];
 
   if (processStatus.pid) {
@@ -374,7 +374,7 @@ server.tool(
     } else if (syncState.running) {
       lines.push("live_session_owner: sync-only", ...syncFreshnessLines(syncState));
       lines.push("codex_control: disabled");
-      lines.push("outbound_messages: disabled");
+      lines.push(`outbound_messages: ${syncState.process.remoteSendEnabled ? "authorized_remote_only" : "disabled"}`);
       if (syncState.process.whatsappUserId) {
         lines.push(`user: ${syncState.process.whatsappUserId}`);
       }
@@ -442,7 +442,7 @@ server.tool(
 
 server.tool(
   "whatsapp_start_sync",
-  "Start background sync-only mode. It updates the local cache without controlling Codex or sending messages.",
+  "Start background synchronization without phone control. Remote sending requires a separate host opt-in and OAuth grant.",
   {},
   async () => {
     try {

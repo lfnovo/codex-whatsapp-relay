@@ -67,6 +67,11 @@ export function createReader(paths = { authDir, blocklistFile, storeFile, syncSt
         lastMessageTimestamp: chat.lastMessageTimestamp ?? chat.timestamp ?? null
       }));
     },
+    async canSendTo(chatId) {
+      if (!/@(?:s\.whatsapp\.net|hosted|lid|hosted\.lid|g\.us)$/.test(chatId)) return false;
+      const store = await filteredSnapshot(paths);
+      return Object.hasOwn(store.data.chats, chatId) && store.data.chats[chatId].id === chatId;
+    },
     async messages({ chatId, limit }) {
       const store = await filteredSnapshot(paths);
       if (!Object.hasOwn(store.data.chats, chatId) || !Object.hasOwn(store.data.messages, chatId)) return [];
@@ -89,7 +94,8 @@ export function createReader(paths = { authDir, blocklistFile, storeFile, syncSt
         catch (error) { if (error.code !== "ESRCH") throw error; }
       }
       return [`running: ${running}`, `whatsapp_status: ${running ? state.whatsappStatus : "idle"}`,
-        `heartbeat_at: ${state.heartbeatAt ?? "unknown"}`, ...syncFreshnessLines({ running, process: state })].join("\n");
+        `heartbeat_at: ${state.heartbeatAt ?? "unknown"}`, `remote_send: ${running && state.remoteSendEnabled ? "enabled" : "disabled"}`,
+        ...syncFreshnessLines({ running, process: state })].join("\n");
     }
   };
 }

@@ -27,9 +27,9 @@ Use this skill when the user wants to connect WhatsApp, inspect recent chats, re
 
    - Check it with `whatsapp_sync_status`.
    - Stop it with `whatsapp_stop_sync`.
-   - Sync-only mode never forwards inbound messages to Codex and never sends outbound messages.
+   - Sync-only mode never forwards inbound messages to Codex. Outbound text via the remote MCP requires the separate server opt-in and the whatsapp.send OAuth scope.
    - Cached reads remain available while it runs.
-   - Stop sync-only mode before sending a message or requesting older history because only one process may own the live WhatsApp session.
+   - Stop sync-only mode before using the local stdio tool to send a message or requesting older history because only one process may own the live WhatsApp session.
 
 6. Honor the local cache blocklist:
 

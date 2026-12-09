@@ -8,7 +8,7 @@ The mini owns the WhatsApp session. Its sync-only daemon updates the local cache
 | `whatsapp_read_messages` | Up to 100 cached messages for an ID returned by the list, ordered oldest to newest within that selection. |
 | `whatsapp_sync_status` | Daemon heartbeat, connectivity, backlog and disk freshness. |
 
-The remote process has no WhatsApp socket. It applies the current blocklist on every content request, including group participants, using local identity mapping files. A missing or invalid blocklist makes content unavailable. An explicitly empty file means that you have chosen to allow all chats. Unknown identities that could match the blocklist are withheld. The remote process does not write cache files, change bindings, send messages or manage the daemon.
+The remote process has no WhatsApp socket. It applies the current blocklist on every content request, including group participants, using local identity mapping files. A missing or invalid blocklist makes content unavailable. An explicitly empty file means that you have chosen to allow all chats. Unknown identities that could match the blocklist are withheld. The remote process reads cache and policy files. When outbound access is enabled, it hands authorized text to the sync daemon through a private Unix socket.
 
 ## Prepare the mini while the old host keeps syncing
 
@@ -17,7 +17,7 @@ Use a persistent Node installation (Node 22 LTS or newer) and a macOS account de
 ```sh
 umask 077
 mkdir -p ~/.codex/plugins ~/.config/whatsapp-relay
-git clone --branch v0.6.0 https://github.com/lfnovo/codex-whatsapp-relay.git ~/.codex/plugins/whatsapp-relay
+git clone --branch v0.7.0 https://github.com/lfnovo/codex-whatsapp-relay.git ~/.codex/plugins/whatsapp-relay
 cd ~/.codex/plugins/whatsapp-relay
 npm ci
 npm test
@@ -56,6 +56,19 @@ curl -si -X POST https://relay.example.com/mcp
 
 The first request should advertise your exact resource and issuer. The second should return HTTP 401 with a Bearer challenge pointing to that metadata. In an OAuth-capable MCP client, sign in and run `tools/list`. Expect exactly the three tools above. A fresh mini should return stopped status; cache reads require the migrated files. If discovery works but sign-in fails, check redirect URI, audience, subject and delegated scope. An OAuth provider that only issues opaque tokens requires a different verifier.
 
+## Optional text sending
+
+Both jobs read the same `mini.env`. To enable text sending on this host:
+
+1. Add `RELAY_ENABLE_SEND=true` to that file. Keep the default (unset) for a read-only deployment.
+2. Add the delegated scope `whatsapp.send` to the existing OAuth resource. Grant **both** `whatsapp.read` and `whatsapp.send` only to clients you want to use for sending. The resource URL and owner subject stay the same.
+3. Start the jobs normally at cutover. If they already run under launchd, restart them after editing the configuration. Reauthorize the chosen client and refresh its tool list. For Codex, use `codex mcp login whatsapp-remote --scopes whatsapp.read,whatsapp.send`. Read-only clients continue to see just the original three tools.
+4. Check that the write-enabled client lists `whatsapp_send_message` and that sync status includes `remote_send: enabled`. This verifies setup without sending a message.
+
+To send, use the exact `chatId` from `whatsapp_list_chats`, the authorized text (1–4000 characters) and a fresh UUID `requestId`. Confirm the intended chat and wording before making the call. Direct chats and groups already visible in the filtered cache are supported; the selected group is the audience. Blocked direct recipients, unknown chats, broadcasts and channels are excluded. The daemon checks the current policy before dispatch and uses its existing authenticated connection.
+
+`submitted` means the WhatsApp library returned a message ID. Delivery and read receipts are separate. For `offline`, the caller may retry when the owner reconnects. For `unconfirmed`, keep the same UUID and check the conversation before taking further action. Do not generate a new UUID to retry an uncertain send. The private `data/send-receipts/` directory stores request fingerprints and outcomes across restarts; preserve it across migrations. Reusing a UUID for different text or a different chat returns `id_conflict`. A draft never calls this tool.
+
 ## Transfer the existing session
 
 Arrange a private SSH connection to the mini. Keep the destination auth directory empty for the first transfer. Complete the copy with the source sync-only daemon stopped and the mini's sync agent still unloaded. A second live owner on another host can replace the first. Close local tools that could open a WhatsApp socket, including the controller bridge.
@@ -70,6 +83,9 @@ source_data=plugins/whatsapp-relay/data
 ssh "$mini" "umask 077; mkdir -p '$destination' .config/whatsapp-relay"
 rsync -a "$source_data/auth/" "$mini:$destination/auth/"
 rsync -a "$source_data/store.json" "$mini:$destination/store.json"
+if test -d "$source_data/send-receipts"; then
+  rsync -a "$source_data/send-receipts/" "$mini:$destination/send-receipts/"
+fi
 if test -f "$source_data/contact-bindings.json"; then
   rsync -a "$source_data/contact-bindings.json" "$mini:$destination/"
 fi
@@ -97,4 +113,4 @@ These are per-user launch agents: they restart failed processes and load when th
 - In the remote client, call `whatsapp_sync_status`. Confirm a fresh heartbeat, a server completion timestamp, zero queued batches, and a recent persisted message on an active account. Check a known allowed chat. Confirm a known blocked conversation is absent. Wait for a new incoming message and verify it is readable remotely.
 - For Codex, register the URL under a distinct name and sign in: `codex mcp add whatsapp-remote --url https://relay.example.com/mcp` then `codex mcp login whatsapp-remote --scopes whatsapp.read`. After verification, disable the local WhatsApp plugin in that client to avoid duplicate tools.
 - In ChatGPT, add the same URL as a custom MCP server with OAuth and grant the read scope. Test the same allowed chat in a cloud session. Check tool availability in the target Dot separately; it depends on the account and environment.
-- If the transition fails, unload the mini's sync agent with `launchctl bootout "gui/$(id -u)/com.whatsapp-relay.sync"`. Move its installed plist out of `~/Library/LaunchAgents` to prevent a later login from restarting it. Keep both hosts stopped while returning the mini's **current** auth directory and cache to the old host. Preserve the old files privately first and use a fresh destination for the auth directory so stale key files are not mixed in. Start only the old host, verify its heartbeat and message time, then switch clients back. The remote reader can be unloaded the same way with the `com.whatsapp-relay.remote` label.
+- If the transition fails, unload the mini's sync agent with `launchctl bootout "gui/$(id -u)/com.whatsapp-relay.sync"`. Move its installed plist out of `~/Library/LaunchAgents` to prevent a later login from restarting it. Keep both hosts stopped while returning the mini's **current** auth directory, cache and send receipts to the old host. Preserve the old files privately first and use a fresh destination for the auth directory so stale key files are not mixed in. Start only the old host, verify its heartbeat and message time, then switch clients back. The remote reader can be unloaded the same way with the `com.whatsapp-relay.remote` label.

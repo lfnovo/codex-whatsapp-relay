@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { createSendHandler, listenForSends, submitToDaemon } from "./remote-send.mjs";
 import { once } from "node:events";
 import { createLocalJWKSet, generateKeyPair, exportJWK, SignJWT } from "jose";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -30,7 +32,17 @@ test("remote HTTP discovery, owner authorization and cache-only tools", async t 
     RELAY_OAUTH_SUBJECT: "owner" });
   const keys = await generateKeyPair("RS256");
   const jwks = createLocalJWKSet({ keys: [await exportJWK(keys.publicKey)] });
-  const app = createRemoteApp(config, createReader(paths), jwks);
+  const reader = createReader(paths);
+  const sent = [];
+  const socketPath = path.join(dir, "s");
+  const socket = { async sendMessage(id, content) {
+    sent.push([id, content.text]);
+    return {key:{id:"synthetic"}};
+  }};
+  const handler = createSendHandler({reader, connectedSocket: () => socket, directory: path.join(dir, "receipts")});
+  const ipc = await listenForSends(handler, socketPath);
+  t.after(() => new Promise(resolve => ipc.close(resolve)));
+  const app = createRemoteApp(config, reader, jwks, args => submitToDaemon(args, socketPath));
   const listener = app.listen(0, "127.0.0.1");
   await once(listener, "listening");
   t.after(() => new Promise(resolve => { listener.close(resolve); listener.closeAllConnections(); }));
@@ -71,10 +83,36 @@ test("remote HTTP discovery, owner authorization and cache-only tools", async t 
   assert.equal(await fs.readFile(paths.storeFile, "utf8"), cache);
   assert.equal((await fs.stat(paths.storeFile)).mode & 0o777, 0o400);
   assert.equal((await fs.stat(paths.blocklistFile)).mode & 0o777, 0o400);
+  // Same endpoint and subject, independently authorized client.
+  const writer = new Client({name:"fixture-writer",version:"1"});
+  await writer.connect(new StreamableHTTPClientTransport(url, {requestInit:{headers:{
+    Authorization: "Bearer " + await sign({scope: "whatsapp.read whatsapp.send"})
+  }}}));
+  t.after(() => writer.close());
+  const send = (client, args) => client.callTool({name:"whatsapp_send_message", arguments:args});
+  const args = {chatId:group, text:"Fixture only.", requestId:randomUUID()};
+  assert.ok((await send(writer,args)).isError); // Host opt-in is off.
+  config.sendEnabled = true;
+  assert.ok((await send(client,args)).isError); // Read token alone is insufficient.
+  assert.equal((await client.listTools()).tools.length, 3);
+  const sendTool = (await writer.listTools()).tools.find(tool => tool.name === "whatsapp_send_message");
+  assert.equal(sendTool.annotations.readOnlyHint, false);
+  assert.equal(sendTool.annotations.openWorldHint, true);
+  const invoke = async fields => JSON.parse((await send(writer,fields)).content[0].text).status;
+  assert.equal(await invoke({...args,chatId:blocked}), "recipient_unavailable");
+  assert.equal(await invoke({...args,chatId:"unknown@g.us"}), "recipient_unavailable");
+  assert.equal(sent.length, 0);
+  assert.equal(await invoke(args), "submitted");
+  assert.equal(await invoke(args), "submitted");
+  assert.equal(await invoke({...args,text:"different"}), "id_conflict");
+  assert.deepEqual(sent, [[group,args.text]]);
+
   await fs.writeFile(paths.blocklistFile + ".new", "13055550101\n13055550199\n13055550198");
   await fs.rename(paths.blocklistFile + ".new", paths.blocklistFile);
   assert.deepEqual(JSON.parse((await read()).content[0].text), []);
   await fs.unlink(paths.blocklistFile);
   assert.ok((await read()).isError);
+  assert.equal(await invoke({...args,requestId:randomUUID()}), "policy_unavailable");
+  assert.equal(sent.length, 1);
   assert.equal(await fs.access(paths.syncStateFile).then(() => true, () => false), false);
 });

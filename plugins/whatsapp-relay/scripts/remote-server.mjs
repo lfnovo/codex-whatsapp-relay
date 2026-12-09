@@ -9,7 +9,10 @@ import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middlew
 import { InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import { createReader } from "./remote-reader.mjs";
 
+import { sendFields, submitToDaemon } from "./remote-send.mjs";
+
 const scope = "whatsapp.read";
+const sendScope = "whatsapp.send";
 const version = createRequire(import.meta.url)("../../../package.json").version;
 
 function https(value, label) {
@@ -29,11 +32,11 @@ export function readConfig(env) {
   if (!subject) throw new Error("Configure the owner's RELAY_OAUTH_SUBJECT");
   const port = Number(env.RELAY_PORT ?? 8787);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid RELAY_PORT");
-  return { resource, issuer: env.RELAY_OAUTH_ISSUER, jwks, subject, port };
+  return { resource, issuer: env.RELAY_OAUTH_ISSUER, jwks, subject, port, sendEnabled: env.RELAY_ENABLE_SEND === "true" };
 }
 
-function toolServer(reader) {
-  const server = new McpServer({ name: "whatsapp-relay-readonly", version });
+function toolServer(reader, send) {
+  const server = new McpServer({ name: "whatsapp-relay-remote", version });
   const register = (name, description, inputSchema, read) => server.registerTool(name, {
     description, inputSchema,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
@@ -51,17 +54,29 @@ function toolServer(reader) {
   register("whatsapp_read_messages", "Read the latest cached messages from one listed chat in chronological order. Timestamps are Unix seconds.",
     { chatId: z.string().min(1).max(256), limit }, reader.messages);
   register("whatsapp_sync_status", "Read sync-only connectivity and cache freshness.", {}, reader.status);
+  if (send) {
+    server.registerTool("whatsapp_send_message", {
+      description: "Send the exact authorized text to a listed chat. Confirm the intended recipient and text with the user if ambiguous. Reuse the same requestId when retrying. An unconfirmed result must not be retried with a new ID.",
+      inputSchema: sendFields,
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true }
+    }, async args => {
+      const result = await send(args).catch(() => ({ status: "unconfirmed" }));
+      return { isError: result.status !== "submitted", content: [{
+        type: "text", text: JSON.stringify({ requestId: args.requestId, status: result.status })
+      }] };
+    });
+  }
   return server;
 }
 
-export function createRemoteApp(config, reader = createReader(), keys = createRemoteJWKSet(config.jwks)) {
+export function createRemoteApp(config, reader = createReader(), keys = createRemoteJWKSet(config.jwks), send = submitToDaemon) {
   const { resource, issuer, subject } = config;
   const metadataPath = "/.well-known/oauth-protected-resource/mcp";
   const app = createMcpExpressApp({ allowedHosts: ["127.0.0.1", "localhost", resource.hostname] });
   app.disable("x-powered-by");
   app.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
   app.get([metadataPath, "/.well-known/oauth-protected-resource"], (_req, res) => res.json({
-    resource: resource.href, authorization_servers: [issuer], scopes_supported: [scope],
+    resource: resource.href, authorization_servers: [issuer], scopes_supported: config.sendEnabled ? [scope, sendScope] : [scope],
     bearer_methods_supported: ["header"]
   }));
   app.use("/mcp", (req, res, next) => {
@@ -80,7 +95,8 @@ export function createRemoteApp(config, reader = createReader(), keys = createRe
     } }
   }));
   app.post("/mcp", async (req, res) => {
-    const server = toolServer(reader);
+    const authorizedSend = config.sendEnabled && req.auth.scopes.includes(sendScope);
+    const server = toolServer(reader, authorizedSend ? send : null);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.once("close", () => { void server.close().catch(() => {}); });
     try {
@@ -98,7 +114,7 @@ export function createRemoteApp(config, reader = createReader(), keys = createRe
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const config = readConfig(process.env);
   const http = createRemoteApp(config).listen(config.port, "127.0.0.1", () => {
-    console.log(`Read-only MCP listening on 127.0.0.1:${config.port}/mcp`);
+    console.log(`Remote MCP listening on 127.0.0.1:${config.port}/mcp`);
   });
   http.on("error", () => { console.error("Could not listen on the configured port"); process.exitCode = 1; });
 }

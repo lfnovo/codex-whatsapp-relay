@@ -7,6 +7,9 @@ import {
 import { WhatsAppRuntime } from "./runtime.mjs";
 import { SyncStateStore } from "./sync-state.mjs";
 
+import { createReader } from "./remote-reader.mjs";
+import { createSendHandler, listenForSends } from "./remote-send.mjs";
+
 const HEARTBEAT_MS = 10_000;
 
 const runtime = new WhatsAppRuntime({
@@ -14,6 +17,7 @@ const runtime = new WhatsAppRuntime({
 });
 const stateStore = new SyncStateStore();
 
+let sendServer = null;
 let heartbeat = null;
 let unsubscribe = null;
 let shuttingDown = false;
@@ -27,6 +31,7 @@ async function writeStatus(status = "running") {
     heartbeatAt: new Date().toISOString(),
     whatsappStatus: summary.status,
     freshness: summary.freshness,
+    remoteSendEnabled: Boolean(sendServer?.listening),
     whatsappUserId: summary.user?.id ?? null,
     whatsappLastDisconnect: summary.lastDisconnect ?? null
   });
@@ -47,6 +52,9 @@ async function shutdown(code = 0) {
     unsubscribe = null;
   }
 
+  if (sendServer) {
+    await new Promise(resolve => sendServer.close(resolve));
+  }
   await stateStore.clearProcess().catch((error) => {
     console.error("failed to clear sync-only process state", error);
   });
@@ -87,6 +95,13 @@ try {
     );
   }
   ownsLiveSession = true;
+  if (process.env.RELAY_ENABLE_SEND === "true") {
+    sendServer = await listenForSends(createSendHandler({
+      reader: createReader(),
+      connectedSocket: () => !shuttingDown && runtime.state.status === "connected" && runtime.socket?.ws.isOpen
+        ? runtime.socket : null
+    }));
+  }
 
   const startedAt = new Date().toISOString();
   await stateStore.setProcess({

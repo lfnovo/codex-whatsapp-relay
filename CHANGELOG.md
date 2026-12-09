@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- An optional remote text-send tool uses the current WhatsApp connection and enforces the owner identity, delegated send scope and filtered recipient list.
+- Durable request receipts prevent repeated dispatch when clients retry a send after a timeout or daemon restart.
+
 ## [0.6.0] - 2026-12-09
 
 ### Added
