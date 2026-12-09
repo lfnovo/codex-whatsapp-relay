@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
 ### Sync health and recovery
 
 - Sync status distinguishes daemon heartbeat, socket lifecycle, server catch-up, pending local batches and disk persistence. It reports delayed incoming messages and retains the last disconnect after reconnecting.
