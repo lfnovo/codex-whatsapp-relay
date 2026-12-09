@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
+import { ContactBindingsStore } from "./contact-bindings.mjs";
 import { ControllerConfigStore } from "./controller-config.mjs";
 import {
   normalizePermissionLevel,
@@ -13,16 +14,23 @@ import {
   startControllerDaemon,
   stopControllerDaemon
 } from "./controller-process.mjs";
-import { credsFile, storeFile } from "./paths.mjs";
+import { contactBindingsFile, credsFile, storeFile } from "./paths.mjs";
 import { WhatsAppRuntime } from "./runtime.mjs";
+import {
+  getSyncProcessStatus,
+  startSyncDaemon,
+  stopSyncDaemon
+} from "./sync-process.mjs";
 import { normalizeTtsProvider } from "./voice-replier.mjs";
 
 const runtime = new WhatsAppRuntime({
   logLevel: process.env.WHATSAPP_LOG_LEVEL ?? "warn"
 });
 const controllerConfigStore = new ControllerConfigStore();
+const contactBindingsStore = new ContactBindingsStore(contactBindingsFile);
 
 await runtime.initialize();
+await contactBindingsStore.load();
 
 function chatSummary(chat) {
   const stamp = chat.lastMessageTimestamp ?? chat.timestamp;
@@ -78,14 +86,63 @@ async function getBridgeState() {
 }
 
 async function ensureDirectRuntimeAvailable(action) {
-  const bridgeState = await getBridgeState();
+  const [bridgeState, syncState] = await Promise.all([
+    getBridgeState(),
+    getSyncProcessStatus()
+  ]);
   if (bridgeState.ownsLiveSession) {
     throw new Error(
       `${action} is unavailable while the WhatsApp controller bridge is running because the daemon owns the live WhatsApp session. Stop the bridge or use cached data.`
     );
   }
+  if (syncState.running) {
+    throw new Error(
+      `${action} is unavailable while sync-only mode owns the live WhatsApp session. Stop sync-only mode first or use cached data.`
+    );
+  }
 
   return runtime.ensureConnected();
+}
+
+function syncSummaryLines(processStatus) {
+  const lines = [
+    "mode: sync-only",
+    `running: ${processStatus.running ? "yes" : "no"}`,
+    `process_status: ${processStatus.process.status ?? "stopped"}`,
+    `whatsapp_status: ${processStatus.process.whatsappStatus ?? "idle"}`,
+    "codex_control: disabled",
+    "outbound_messages: disabled"
+  ];
+
+  if (processStatus.pid) {
+    lines.push(`pid: ${processStatus.pid}`);
+  }
+  if (processStatus.process.startedAt) {
+    lines.push(`started_at: ${processStatus.process.startedAt}`);
+  }
+  if (processStatus.process.heartbeatAt) {
+    lines.push(`heartbeat_at: ${processStatus.process.heartbeatAt}`);
+  }
+  if (processStatus.process.whatsappLastDisconnect?.label) {
+    lines.push(
+      `last_disconnect: ${processStatus.process.whatsappLastDisconnect.label}`
+    );
+  }
+
+  return lines;
+}
+
+function blocklistSummaryLines(summary) {
+  const lines = [
+    `blocklist_file: ${summary.filePath}`,
+    `blocked_phone_count: ${summary.phoneNumberCount}`,
+    `blocked_explicit_jid_count: ${summary.explicitJidCount}`,
+    `invalid_line_count: ${summary.invalidLines.length}`
+  ];
+  if (summary.invalidLines.length) {
+    lines.push(`invalid_lines: ${summary.invalidLines.join(",")}`);
+  }
+  return lines;
 }
 
 function controllerSummaryLines(config, processStatus) {
@@ -161,15 +218,50 @@ function controllerSummaryLines(config, processStatus) {
   return lines;
 }
 
-function resolveChatOrError({ chatId, chatName }) {
-  const resolved = runtime.store.resolveChat({ chatId, chatName });
+async function resolveChatOrError({ personRef, chatId, chatName }) {
+  await runtime.prepareCachedRead();
+  const binding = personRef ? contactBindingsStore.get(personRef) : null;
+
+  if (chatId) {
+    const resolved = runtime.store.resolveChat({ chatId });
+    if (resolved.match) {
+      if (personRef) {
+        await contactBindingsStore.bind({
+          personRef,
+          chatId: resolved.match.id,
+          displayName: chatName ?? resolved.match.displayName,
+          lookupName: chatName ?? binding?.lookupName ?? resolved.match.displayName
+        });
+      }
+      return resolved.match;
+    }
+  }
+
+  if (!chatId && binding?.chatId) {
+    const resolved = runtime.store.resolveChat({ chatId: binding.chatId });
+    if (resolved.match) {
+      return resolved.match;
+    }
+  }
+
+  const candidateName =
+    chatName ?? (!chatId ? binding?.lookupName ?? binding?.displayName : null);
+  const resolved = runtime.store.resolveChat({ chatName: candidateName });
   if (resolved.match) {
+    if (personRef) {
+      await contactBindingsStore.bind({
+        personRef,
+        chatId: resolved.match.id,
+        displayName: chatName ?? resolved.match.displayName,
+        lookupName: candidateName
+      });
+    }
     return resolved.match;
   }
 
   if (resolved.candidates.length > 1) {
     throw new Error(
-      `Multiple chats matched "${chatName}". Candidates:\n${resolved.candidates
+      `Multiple chats matched "${candidateName}". Candidates:\n${resolved.candidates
         .slice(0, 10)
         .map(chatSummary)
         .join("\n")}`
@@ -179,7 +271,9 @@ function resolveChatOrError({ chatId, chatName }) {
   throw new Error(
     chatId
       ? `Chat "${chatId}" was not found in the local WhatsApp cache.`
-      : `Chat "${chatName}" was not found in the local WhatsApp cache.`
+      : personRef && !binding && !chatName
+        ? `No WhatsApp binding exists for "${personRef}". Provide chatName once or call whatsapp_bind_chat.`
+        : `Chat "${candidateName ?? personRef ?? "unknown"}" was not found in the local WhatsApp cache.`
   );
 }
 
@@ -194,6 +288,21 @@ server.tool(
   {},
   async () => {
     try {
+      const [bridgeState, syncState] = await Promise.all([
+        getBridgeState(),
+        getSyncProcessStatus()
+      ]);
+      if (bridgeState.ownsLiveSession) {
+        return textResult(
+          "WhatsApp is already connected through the controller bridge."
+        );
+      }
+      if (syncState.running) {
+        return textResult(
+          "WhatsApp is already connected through sync-only mode."
+        );
+      }
+
       const result = await runtime.startAuthFlow();
       if (result.status === "connected") {
         return textResult(
@@ -223,18 +332,31 @@ server.tool(
   "Show whether the local WhatsApp account is authenticated and connected.",
   {},
   async () => {
+    await Promise.all([
+      runtime.prepareCachedRead(),
+      runtime.blocklist.loadIfChanged()
+    ]);
     const summary = runtime.summary();
-    const bridgeState = await getBridgeState();
+    const [bridgeState, syncState] = await Promise.all([
+      getBridgeState(),
+      getSyncProcessStatus()
+    ]);
+    const backgroundProcess = bridgeState.ownsLiveSession
+      ? bridgeState.processStatus.process
+      : syncState.running
+        ? syncState.process
+        : null;
     const status =
-      bridgeState.ownsLiveSession && summary.status === "idle"
-        ? bridgeState.processStatus.process.whatsappStatus ?? "connected_via_bridge"
+      backgroundProcess && summary.status === "idle"
+        ? backgroundProcess.whatsappStatus ?? "connected_in_background"
         : summary.status;
     const lines = [
       `status: ${status}`,
       `credentials: ${summary.hasCreds ? "present" : "missing"}`,
       `auth_file: ${credsFile}`,
       `cache_file: ${storeFile}`,
-      `recent_chat_count: ${summary.recentChatCount}`
+      `recent_chat_count: ${summary.recentChatCount}`,
+      ...blocklistSummaryLines(summary.blocklist)
     ];
 
     if (summary.user?.id) {
@@ -245,6 +367,13 @@ server.tool(
       lines.push("live_session_owner: controller_bridge");
       if (bridgeState.processStatus.process.whatsappUserId) {
         lines.push(`user: ${bridgeState.processStatus.process.whatsappUserId}`);
+      }
+    } else if (syncState.running) {
+      lines.push("live_session_owner: sync-only");
+      lines.push("codex_control: disabled");
+      lines.push("outbound_messages: disabled");
+      if (syncState.process.whatsappUserId) {
+        lines.push(`user: ${syncState.process.whatsappUserId}`);
       }
     }
 
@@ -261,9 +390,9 @@ server.tool(
 
     if (summary.lastDisconnect?.label) {
       lines.push(`last_disconnect: ${summary.lastDisconnect.label}`);
-    } else if (bridgeState.processStatus.process.whatsappLastDisconnect?.label) {
+    } else if (backgroundProcess?.whatsappLastDisconnect?.label) {
       lines.push(
-        `last_disconnect: ${bridgeState.processStatus.process.whatsappLastDisconnect.label}`
+        `last_disconnect: ${backgroundProcess.whatsappLastDisconnect.label}`
       );
     }
 
@@ -272,6 +401,92 @@ server.tool(
     }
 
     return textResult(lines.join("\n"));
+  }
+);
+
+server.tool(
+  "whatsapp_blocklist_status",
+  "Show the private WhatsApp cache blocklist path and counts without exposing its entries.",
+  {},
+  async () => {
+    try {
+      await runtime.blocklist.loadIfChanged();
+      return textResult(
+        [
+          ...blocklistSummaryLines(runtime.blocklist.summary()),
+          "Blocked direct chats and blocked participants in groups are excluded from the Relay cache."
+        ].join("\n")
+      );
+    } catch (error) {
+      return textResult(error.message, { isError: true });
+    }
+  }
+);
+
+server.tool(
+  "whatsapp_sync_status",
+  "Show whether the background sync-only WhatsApp daemon is running.",
+  {},
+  async () => {
+    try {
+      const processStatus = await getSyncProcessStatus();
+      return textResult(syncSummaryLines(processStatus).join("\n"));
+    } catch (error) {
+      return textResult(error.message, { isError: true });
+    }
+  }
+);
+
+server.tool(
+  "whatsapp_start_sync",
+  "Start background sync-only mode. It updates the local cache without controlling Codex or sending messages.",
+  {},
+  async () => {
+    try {
+      if (!runtime.hasSavedCreds()) {
+        throw new Error(
+          "WhatsApp is not authenticated yet. Run `whatsapp_start_auth` before starting sync-only mode."
+        );
+      }
+
+      const bridgeState = await getBridgeState();
+      if (bridgeState.config.enabled || bridgeState.processStatus.running) {
+        throw new Error(
+          "The controller bridge is enabled or running. Stop it before starting sync-only mode."
+        );
+      }
+
+      const processStatus = await startSyncDaemon();
+      return textResult(
+        [
+          "WhatsApp sync-only mode is running.",
+          ...syncSummaryLines(processStatus),
+          "",
+          "Incoming events update the local cache. They are not forwarded to Codex."
+        ].join("\n")
+      );
+    } catch (error) {
+      return textResult(error.message, { isError: true });
+    }
+  }
+);
+
+server.tool(
+  "whatsapp_stop_sync",
+  "Stop the background sync-only WhatsApp daemon.",
+  {},
+  async () => {
+    try {
+      const processStatus = await stopSyncDaemon();
+      return textResult(
+        [
+          "WhatsApp sync-only mode stopped.",
+          ...syncSummaryLines(processStatus)
+        ].join("\n")
+      );
+    } catch (error) {
+      return textResult(error.message, { isError: true });
+    }
   }
 );
 
@@ -374,6 +589,13 @@ server.tool(
     ttsChatterboxAllowNonEnglish
   }) => {
     try {
+      const syncState = await getSyncProcessStatus();
+      if (syncState.running) {
+        throw new Error(
+          "Sync-only mode is running. Stop it before starting the controller bridge."
+        );
+      }
+
       if (!runtime.hasSavedCreds()) {
         throw new Error(
           "WhatsApp is not authenticated yet. Run `whatsapp_start_auth` before starting the controller bridge."
@@ -464,6 +686,7 @@ server.tool(
   },
   async ({ limit = 20, query, unreadOnly = false }) => {
     try {
+      await runtime.prepareCachedRead();
       const chats = runtime.store.listChats({ limit, query, unreadOnly });
       if (!chats.length) {
         return textResult("No chats matched the requested filter.");
@@ -477,16 +700,90 @@ server.tool(
 );
 
 server.tool(
-  "whatsapp_read_messages",
-  "Read recent messages from one WhatsApp chat, identified by chat id or name.",
+  "whatsapp_bind_chat",
+  "Bind a stable semantic person reference to a WhatsApp chat in the private local cache.",
   {
+    personRef: z.string().min(1),
+    chatId: z.string().min(1).optional(),
+    chatName: z.string().min(1).optional()
+  },
+  async ({ personRef, chatId, chatName }) => {
+    try {
+      const chat = await resolveChatOrError({ personRef, chatId, chatName });
+      const binding = contactBindingsStore.get(personRef);
+      return textResult(
+        [
+          `Bound ${binding.personRef} to ${binding.displayName ?? chat.displayName}.`,
+          `verified_at: ${binding.verifiedAt}`,
+          "The private transport id stays in the local plugin data directory."
+        ].join("\n")
+      );
+    } catch (error) {
+      return textResult(error.message, { isError: true });
+    }
+  }
+);
+
+server.tool(
+  "whatsapp_list_chat_bindings",
+  "List semantic WhatsApp bindings without exposing private transport ids.",
+  {},
+  async () => {
+    try {
+      await runtime.prepareCachedRead();
+      const bindings = contactBindingsStore.list().filter(
+        (binding) => !runtime.blocklist.isBlockedJidSync(binding.chatId)
+      );
+      if (!bindings.length) {
+        return textResult("No semantic WhatsApp bindings are stored yet.");
+      }
+
+      return textResult(
+        bindings
+          .map(
+            (binding) =>
+              `- ${binding.personRef}: ${binding.displayName ?? binding.lookupName ?? "unnamed"} (verified ${binding.verifiedAt})`
+          )
+          .join("\n")
+      );
+    } catch (error) {
+      return textResult(error.message, { isError: true });
+    }
+  }
+);
+
+server.tool(
+  "whatsapp_forget_chat_binding",
+  "Remove one semantic WhatsApp binding from the private local cache.",
+  {
+    personRef: z.string().min(1)
+  },
+  async ({ personRef }) => {
+    try {
+      const removed = await contactBindingsStore.forget(personRef);
+      return textResult(
+        removed
+          ? `Removed the WhatsApp binding for ${personRef}.`
+          : `No WhatsApp binding existed for ${personRef}.`
+      );
+    } catch (error) {
+      return textResult(error.message, { isError: true });
+    }
+  }
+);
+
+server.tool(
+  "whatsapp_read_messages",
+  "Read recent messages from one WhatsApp chat, identified by person reference, chat id, or name.",
+  {
+    personRef: z.string().min(1).optional(),
     chatId: z.string().min(1).optional(),
     chatName: z.string().min(1).optional(),
     limit: z.number().int().min(1).max(100).optional()
   },
-  async ({ chatId, chatName, limit = 20 }) => {
+  async ({ personRef, chatId, chatName, limit = 20 }) => {
     try {
-      const chat = resolveChatOrError({ chatId, chatName });
+      const chat = await resolveChatOrError({ personRef, chatId, chatName });
       const messages = runtime.store.getMessages(chat.id, limit);
 
       if (!messages.length) {
@@ -506,14 +803,15 @@ server.tool(
   "whatsapp_sync_history",
   "Request older messages for a WhatsApp chat and store them in the local cache.",
   {
+    personRef: z.string().min(1).optional(),
     chatId: z.string().min(1).optional(),
     chatName: z.string().min(1).optional(),
     count: z.number().int().min(1).max(50).optional()
   },
-  async ({ chatId, chatName, count = 50 }) => {
+  async ({ personRef, chatId, chatName, count = 50 }) => {
     try {
       await ensureDirectRuntimeAvailable("History sync");
-      const chat = resolveChatOrError({ chatId, chatName });
+      const chat = await resolveChatOrError({ personRef, chatId, chatName });
       const result = await runtime.syncChatHistory({
         chatId: chat.id,
         count
@@ -542,16 +840,20 @@ server.tool(
 
 server.tool(
   "whatsapp_send_message",
-  "Send a text message to a WhatsApp chat identified by id or name.",
+  "Send a text message to a WhatsApp chat identified by person reference, id, or name.",
   {
+    personRef: z.string().min(1).optional(),
     chatId: z.string().min(1).optional(),
     chatName: z.string().min(1).optional(),
     text: z.string().min(1).max(4000)
   },
-  async ({ chatId, chatName, text }) => {
+  async ({ personRef, chatId, chatName, text }) => {
     try {
-      const chat = resolveChatOrError({ chatId, chatName });
-      const bridgeState = await getBridgeState();
+      const chat = await resolveChatOrError({ personRef, chatId, chatName });
+      const [bridgeState, syncState] = await Promise.all([
+        getBridgeState(),
+        getSyncProcessStatus()
+      ]);
 
       if (bridgeState.ownsLiveSession) {
         await enqueueControllerCommand({
@@ -565,9 +867,14 @@ server.tool(
           `Queued message to ${chat.displayName} (${chat.id}) through the controller bridge.`
         );
       }
+      if (syncState.running) {
+        throw new Error(
+          "Sending is disabled while sync-only mode owns the live WhatsApp session. Stop sync-only mode before sending."
+        );
+      }
 
       const socket = await runtime.ensureConnected();
-      await socket.sendMessage(chat.id, { text });
+      await socket.sendMessage(chat.id, { text, linkPreview: null });
       return textResult(`Sent message to ${chat.displayName} (${chat.id}).`);
     } catch (error) {
       return textResult(error.message, { isError: true });

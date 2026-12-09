@@ -70,11 +70,13 @@ const { bridge, stateStore } = buildBridge();
 activeBridge = bridge;
 
 try {
-  const ownership = await claimGlobalControllerOwner();
+  const ownership = await claimGlobalControllerOwner({
+    mode: "controller"
+  });
   if (!ownership.acquired) {
     const ownerRepo = ownership.owner?.repoRoot ?? "another checkout";
     throw new Error(
-      `WhatsApp controller is already running from ${ownerRepo} (pid ${ownership.owner?.pid ?? "unknown"}). Stop that bridge before starting another one.`
+      `The live WhatsApp session is already owned by ${ownership.owner?.mode ?? "controller"} from ${ownerRepo} (pid ${ownership.owner?.pid ?? "unknown"}). Stop it before starting the controller bridge.`
     );
   }
 

@@ -1,6 +1,7 @@
 import { ControllerConfigStore } from "./controller-config.mjs";
 import { getControllerProcessStatus } from "./controller-process.mjs";
 import { WhatsAppRuntime } from "./runtime.mjs";
+import { getSyncProcessStatus } from "./sync-process.mjs";
 
 const runtime = new WhatsAppRuntime({
   logLevel: process.env.WHATSAPP_LOG_LEVEL ?? "error"
@@ -13,9 +14,10 @@ if (!runtime.hasSavedCreds()) {
   process.exit(0);
 }
 
-const [controllerConfig, controllerProcessStatus] = await Promise.all([
+const [controllerConfig, controllerProcessStatus, syncProcessStatus] = await Promise.all([
   controllerConfigStore.load(),
-  getControllerProcessStatus()
+  getControllerProcessStatus(),
+  getSyncProcessStatus()
 ]);
 
 if (controllerConfig.enabled && controllerProcessStatus.running) {
@@ -31,6 +33,24 @@ if (controllerConfig.enabled && controllerProcessStatus.running) {
   if (controllerProcessStatus.process.whatsappLastDisconnect?.label) {
     process.stdout.write(
       `last_disconnect: ${controllerProcessStatus.process.whatsappLastDisconnect.label}\n`
+    );
+  }
+  process.exit(0);
+}
+
+if (syncProcessStatus.running) {
+  process.stdout.write(
+    `status: ${syncProcessStatus.process.whatsappStatus ?? "connected_in_background"}\n`
+  );
+  process.stdout.write("live_session_owner: sync-only\n");
+  process.stdout.write("codex_control: disabled\n");
+  process.stdout.write("outbound_messages: disabled\n");
+  if (syncProcessStatus.process.whatsappUserId) {
+    process.stdout.write(`user: ${syncProcessStatus.process.whatsappUserId}\n`);
+  }
+  if (syncProcessStatus.process.whatsappLastDisconnect?.label) {
+    process.stdout.write(
+      `last_disconnect: ${syncProcessStatus.process.whatsappLastDisconnect.label}\n`
     );
   }
   process.exit(0);

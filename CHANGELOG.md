@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Background sync-only mode with MCP start, stop, and status tools. It keeps the local WhatsApp cache current without forwarding messages to Codex or enabling outbound sends.
+- A private phone-number blocklist at `~/.config/whatsapp-relay/blocklist.txt` that excludes direct chats and blocked participants' group messages from the Relay cache.
+
+### Changed
+
+- Cache writes are now atomic, and MCP reads reload the store when the background daemon updates it.
+- Live-session ownership now distinguishes controller and sync-only processes so they cannot connect concurrently.
+- The live runtime reloads blocklist changes and purges matching records already present in the local cache.
+
 ## [0.4.3] - 2026-03-30
 
 ### Fixed
