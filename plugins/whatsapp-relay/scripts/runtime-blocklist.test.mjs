@@ -65,3 +65,82 @@ test("cached reads filter direct chats, group authors and previews offline witho
   assert.equal(runtime.store.pendingSave, null);
   assert.equal(await fs.readFile(runtime.store.filePath, "utf8"), before);
 });
+
+function message(id, participant) {
+  return { key: { id, remoteJid: "fixture@g.us", participant },
+    messageTimestamp: 100, message: { conversation: "fixture" } };
+}
+
+test("a slow maintenance lookup leaves safe traffic flowing and retries only withheld items", async (t) => {
+  const {runtime} = await fixture(t);
+  let startLookup, finishLookup;
+  const started = new Promise(resolve => { startLookup = resolve; });
+  const held = new Promise(resolve => { finishLookup = resolve; });
+  let failures = true;
+  let attempts = 0;
+  runtime.socket = {signalRepository: {lidMapping: {
+    getPNsForLIDs: async () => [
+      {lid: "known@lid", pn: "5511998765432@s.whatsapp.net"},
+      {lid: "ok@lid", pn: "unlisted@s.whatsapp.net"}
+    ],
+    getLIDsForPNs: async () => {
+      attempts++;
+      if (failures) { startLookup(); await held; throw new Error("428"); }
+      return [];
+    }
+  }}};
+  const refresh = runtime.refreshBlocklist();
+  await started;
+  assert.equal(runtime.refreshBlocklist(), refresh);
+  const emitted = [];
+  runtime.on("messages.upsert", payload => emitted.push(...payload.messages.map(m => m.key.id)));
+  const messages = [message("deferred", "ok@lid"), message("blocked", "known@lid"),
+    message("ready", "unlisted@s.whatsapp.net")];
+  await runtime.receiveBatch("messages.upsert", {type: "notify"}, {messages});
+  assert.deepEqual(emitted, ["ready"]);
+  assert.equal(runtime.summary().freshness.pendingBatches, 1);
+  await runtime.store.flushSave();
+  const saved = JSON.parse(await fs.readFile(runtime.store.filePath, "utf8"));
+  assert.deepEqual(saved.messages["fixture@g.us"].map(m => m.id), ["ready"]);
+  finishLookup();
+  await assert.rejects(refresh, /428/);
+  failures = false;
+  await runtime.refreshBlocklist();
+  await runtime.refreshBlocklist();
+  assert.deepEqual(emitted, ["ready", "deferred"]);
+  assert.equal(runtime.summary().freshness.pendingBatches, 0);
+  assert.ok(attempts >= 2);
+  await runtime.store.flushSave();
+});
+
+test("a timeout bounds maintenance and repeated polls share the underlying query", async (t) => {
+  const {runtime} = await fixture(t);
+  runtime.blocklist.lookupTimeoutMs = 12;
+  let calls = 0;
+  let complete;
+  runtime.socket = {signalRepository: {lidMapping: {
+    getLIDsForPNs: () => { calls++; return new Promise(resolve => { complete = resolve; }); }
+  }}};
+  await assert.rejects(runtime.refreshBlocklist(), /timed out/);
+  await assert.rejects(runtime.refreshBlocklist(), /timed out/);
+  assert.equal(calls, 1);
+  complete([]);
+});
+
+test("history completion is delayed until all identities have been classified", async (t) => {
+  const {runtime} = await fixture(t);
+  const deliveries = [];
+  runtime.on("messaging-history.set", p => deliveries.push([p.isLatest, p.messages.map(m => m.key.id)]));
+  await runtime.receiveBatch("messaging-history.set", {isLatest: true}, {
+    messages: [message("ready", "unlisted@s.whatsapp.net"), message("later", "ok@lid")],
+    contacts: [], chats: []
+  });
+  assert.deepEqual(deliveries, [[false, ["ready"]]]);
+  runtime.socket = {signalRepository:{lidMapping:{
+    getPNsForLIDs: async () => [{lid: "ok@lid", pn: "unlisted@s.whatsapp.net"}],
+    getLIDsForPNs: async () => []
+  }}};
+  await runtime.refreshBlocklist();
+  assert.deepEqual(deliveries, [[false, ["ready"]], [true, ["later"]]]);
+  await runtime.store.flushSave();
+});

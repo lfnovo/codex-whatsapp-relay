@@ -96,8 +96,11 @@ export function parseBlocklist(text) {
 }
 
 export class WhatsAppBlocklist {
-  constructor(filePath = blocklistFile, { retryDelayMs = 10_000 } = {}) {
+  constructor(filePath = blocklistFile, { retryDelayMs = 10_000, lookupTimeoutMs = 5_000 } = {}) {
     this.retryDelayMs = retryDelayMs;
+    this.lookupTimeoutMs = lookupTimeoutMs;
+    this.lookups = new WeakMap();
+    this.verifiedLids = new Set();
     this.retryAfter = new Map();
     this.filePath = filePath;
     this.phoneNumbers = new Set();
@@ -130,11 +133,17 @@ export class WhatsAppBlocklist {
 
       const parsed = parseBlocklist(await fs.readFile(this.filePath, "utf8"));
       this.phoneNumbers = parsed.phoneNumbers;
-      this.phoneAliases = new Set([...parsed.phoneNumbers].flatMap(phoneNumberVariants));
+      const numbers = [...parsed.phoneNumbers];
+      for (const jid of parsed.explicitJids) {
+        const parts = jidParts(jid);
+        if (["s.whatsapp.net", "hosted"].includes(parts.server)) numbers.push(parts.user);
+      }
+      this.phoneAliases = new Set(numbers.flatMap(phoneNumberVariants));
       this.explicitJids = parsed.explicitJids;
       this.resolvedJids = new Set(parsed.explicitJids);
       this.resolvedPhoneNumbers = new Set();
       this.retryAfter.clear();
+      this.verifiedLids.clear();
       this.invalidLines = parsed.invalidLines;
       this.loadedMtimeMs = stat.mtimeMs;
       await fs.chmod(this.filePath, 0o600);
@@ -154,6 +163,7 @@ export class WhatsAppBlocklist {
       this.resolvedJids = new Set();
       this.resolvedPhoneNumbers = new Set();
       this.retryAfter.clear();
+      this.verifiedLids.clear();
       this.invalidLines = [];
       this.loadedMtimeMs = null;
       return changed;
@@ -205,11 +215,13 @@ export class WhatsAppBlocklist {
   // Read only identity mappings, never auth credentials or session keys.
   async resolveLocalMappings(directory) {
     await this.loadIfChanged();
-    for (const number of this.phoneAliases) {
+    const policy = this.phoneAliases;
+    for (const number of policy) {
       try {
         const lid = JSON.parse(await fs.readFile(
           path.join(directory, `lid-mapping-${number}.json`), "utf8"
         ));
+        if (policy !== this.phoneAliases) return;
         if (typeof lid === "string" && /^\d+$/.test(lid)) {
           this.resolvedJids.add(`${lid}@lid`);
           this.resolvedJids.add(`${lid}@hosted.lid`);
@@ -221,6 +233,35 @@ export class WhatsAppBlocklist {
     }
   }
 
+  needsResolution(jid) {
+    const parts = jidParts(jid);
+    return parts && ["lid", "hosted.lid"].includes(parts.server) &&
+      this.resolvedPhoneNumbers.size < this.phoneAliases.size &&
+      !this.resolvedJids.has(parts.key) && !this.verifiedLids.has(parts.key);
+  }
+
+  // Baileys does not accept an AbortSignal here. Bound our wait while sharing
+  // one underlying lookup per direction/socket until the library settles it.
+  async lookup(mapping, method, ids) {
+    let active = this.lookups.get(mapping);
+    if (!active) {
+      active = new Map();
+      this.lookups.set(mapping, active);
+    }
+    if (!active.has(method)) {
+      let timer;
+      const lookup = Promise.resolve().then(() => mapping[method](ids)).finally(() => {
+        clearTimeout(timer);
+        active.delete(method);
+      });
+      const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Identity lookup timed out")), this.lookupTimeoutMs);
+      });
+      active.set(method, Promise.race([lookup, deadline]));
+    }
+    return active.get(method);
+  }
+
   async resolveJids(jids, socket) {
     await this.loadIfChanged();
     const mapping = socket?.signalRepository?.lidMapping;
@@ -228,6 +269,7 @@ export class WhatsAppBlocklist {
       return;
     }
 
+    const policy = this.phoneAliases;
     const lidJids = [...new Set(jids)]
       .filter(Boolean)
       .filter((jid) => {
@@ -235,17 +277,21 @@ export class WhatsAppBlocklist {
         return (
           parts &&
           (parts.server === "lid" || parts.server === "hosted.lid") &&
-          !this.resolvedJids.has(parts.key)
+          !this.resolvedJids.has(parts.key) && !this.verifiedLids.has(parts.key)
         );
       });
 
     if (lidJids.length) {
-      const pairs = (await mapping.getPNsForLIDs(lidJids)) ?? [];
+      const pairs = (await this.lookup(mapping, "getPNsForLIDs", lidJids)) ?? [];
+      if (policy !== this.phoneAliases) return;
       for (const { lid, pn } of pairs) {
         const lidParts = jidParts(lid);
         const pnParts = jidParts(pn);
         if (lidParts && pnParts && this.phoneAliases.has(pnParts.user)) {
-          this.resolvedJids.add(lidParts.key);
+          this.resolvedJids.add(`${lidParts.user}@lid`);
+          this.resolvedJids.add(`${lidParts.user}@hosted.lid`);
+        } else if (lidParts && pnParts) {
+          this.verifiedLids.add(lidParts.key);
         }
       }
     }
@@ -262,12 +308,14 @@ export class WhatsAppBlocklist {
       for (const number of unresolvedPhoneNumbers) {
         this.retryAfter.set(number, Date.now() + this.retryDelayMs);
       }
-      const pairs = (await mapping.getLIDsForPNs(pnJids)) ?? [];
+      const pairs = (await this.lookup(mapping, "getLIDsForPNs", pnJids)) ?? [];
+      if (policy !== this.phoneAliases) return;
       for (const { lid, pn } of pairs) {
         const lidParts = jidParts(lid);
         const pnParts = jidParts(pn);
         if (lidParts && pnParts && this.phoneAliases.has(pnParts.user)) {
-          this.resolvedJids.add(lidParts.key);
+          this.resolvedJids.add(`${lidParts.user}@lid`);
+          this.resolvedJids.add(`${lidParts.user}@hosted.lid`);
           this.resolvedPhoneNumbers.add(pnParts.user);
           this.retryAfter.delete(pnParts.user);
         }

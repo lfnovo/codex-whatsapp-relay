@@ -108,3 +108,17 @@ test("missed LID lookups are retried and local legacy-number mappings work offli
   assert.equal(offline.isBlockedJidSync("987654321:22@lid"), true);
   assert.equal(offline.isBlockedJidSync("987654321@hosted.lid"), true);
 });
+
+test("a mapped blocked number also excludes the hosted form of its LID", async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "relay-hosted-"));
+  t.after(() => fs.rm(directory, {recursive: true, force: true}));
+  const filePath = path.join(directory, "blocklist.txt");
+  await fs.writeFile(filePath, "13055550199");
+  const blocklist = new WhatsAppBlocklist(filePath);
+  const socket = {signalRepository: {lidMapping: {
+    getLIDsForPNs: async () => [{lid: "fixture@lid", pn: "13055550199@s.whatsapp.net"}]
+  }}};
+  await blocklist.resolveJids([], socket);
+  assert.equal(blocklist.isBlockedJidSync("fixture:2@hosted.lid"), true);
+  assert.equal(blocklist.needsResolution("unlisted@lid"), false);
+});

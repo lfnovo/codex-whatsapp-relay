@@ -15,7 +15,7 @@ import pino from "pino";
 
 import { authDir, credsFile, ensureRuntimeDirs, runtimeFile, storeFile } from "./paths.mjs";
 import { WhatsAppBlocklist } from "./blocklist.mjs";
-import { WhatsAppStore } from "./store.mjs";
+import { normalizeTimestamp, WhatsAppStore } from "./store.mjs";
 
 const require = createRequire(import.meta.url);
 const QRCode = require("qrcode-terminal/vendor/QRCode");
@@ -141,6 +141,13 @@ function payloadHasChat(payload, chatId) {
   return (payload.messages ?? []).some((message) => message?.key?.remoteJid === chatId);
 }
 
+const identityFields = {
+  messages: (item) => [item?.key?.remoteJid, item?.key?.remoteJidAlt,
+    item?.key?.participant, item?.key?.participantAlt],
+  contacts: (item) => [item?.id, item?.lidJid, item?.pnJid],
+  chats: (item) => [item?.id, item?.lidJid, item?.pnJid]
+};
+
 export class WhatsAppRuntime {
   constructor({
     logLevel = "warn",
@@ -158,6 +165,15 @@ export class WhatsAppRuntime {
     this.closing = false;
     this.ingestQueue = Promise.resolve();
     this.blocklistPoller = null;
+    this.refreshPromise = null;
+    this.pendingBatches = new Set();
+    this.lastBatchReceivedAt = null;
+    this.lastBatchAppliedAt = null;
+    this.lastMessageBatchAt = null;
+    this.lastMessageBatchNewestAt = null;
+    this.lastOpenedAt = null;
+    this.pendingNotificationsAt = null;
+    this.lastFilterErrorAt = null;
     this.state = {
       status: "idle",
       hasCreds: existsSync(credsFile),
@@ -185,6 +201,18 @@ export class WhatsAppRuntime {
   summary() {
     return {
       ...this.state,
+      freshness: {
+        lastOpenedAt: this.lastOpenedAt,
+        pendingNotificationsAt: this.pendingNotificationsAt,
+        lastBatchReceivedAt: this.lastBatchReceivedAt,
+        lastBatchAppliedAt: this.lastBatchAppliedAt,
+        lastMessageBatchAt: this.lastMessageBatchAt,
+        lastMessageBatchNewestAt: this.lastMessageBatchNewestAt,
+        pendingBatches: this.pendingBatches.size,
+        oldestPendingAt: this.pendingBatches.values().next().value?.receivedAt ?? null,
+        lastFilterErrorAt: this.lastFilterErrorAt,
+        ...this.store.diskStatus
+      },
       hasCreds: this.hasSavedCreds(),
       recentChatCount: Object.keys(this.store.data.chats ?? {}).length,
       blocklist: this.blocklist.summary()
@@ -211,20 +239,30 @@ export class WhatsAppRuntime {
     let resolutionError;
     try {
       if (this.socket) {
-        await this.blocklist.resolveJids(this.store.listStoredJids(), this.socket);
+        const ids = new Set(this.store.listStoredJids());
+        for (const batch of this.pendingBatches) {
+          for (const [kind, items] of Object.entries(batch.items)) {
+            for (const item of items) {
+              for (const id of identityFields[kind](item)) if (id) ids.add(id);
+            }
+          }
+        }
+        await this.blocklist.resolveJids([...ids], this.socket);
       }
     } catch (error) {
       resolutionError = error;
     }
     // Known identities must be purged even when a network lookup fails.
     // Every poll retries cleanup, independently of the file's modification time.
-    const purged = this.store.purgeBlocked((jid) =>
-      this.blocklist.isBlockedJidSync(jid)
-    );
-    if (purged.changed) {
-      await this.store.flushSave();
-    }
-
+    const purged = await this.#queueIngest("apply updated identity mappings", async () => {
+      await this.blocklist.loadIfChanged();
+      const result = this.store.purgeBlocked((jid) => this.blocklist.isBlockedJidSync(jid));
+      if (result.changed) await this.store.flushSave();
+      for (const batch of this.pendingBatches) {
+        if (batch.classified) this.#applyBatch(batch);
+      }
+      return result;
+    });
     if (resolutionError) throw resolutionError;
     return {
       changed,
@@ -234,9 +272,13 @@ export class WhatsAppRuntime {
   }
 
   refreshBlocklist(options = {}) {
-    return this.#queueIngest("refresh WhatsApp blocklist", () =>
-      this.#refreshBlocklist(options)
-    );
+    if (!this.refreshPromise) {
+      this.refreshPromise = this.#refreshBlocklist(options).catch((error) => {
+        this.lastFilterErrorAt = new Date().toISOString();
+        throw error;
+      }).finally(() => { this.refreshPromise = null; });
+    }
+    return this.refreshPromise;
   }
 
   async prepareCachedRead() {
@@ -250,40 +292,65 @@ export class WhatsAppRuntime {
     });
   }
 
-  async #filterJidItems(items, getJids) {
-    await this.blocklist.resolveLocalMappings(this.mappingDirectory);
-    const jids = items.flatMap(getJids).filter(Boolean);
-    await this.blocklist.resolveJids(jids, this.socket);
-    return items.filter((item) =>
-      getJids(item).every((jid) => !this.blocklist.isBlockedJidSync(jid))
-    );
+  // Local-only classification keeps independent items moving during network
+  // outages. Pending payloads live only in memory and are never emitted raw.
+  receiveBatch(event, metadata, items) {
+    const receivedAt = new Date().toISOString();
+    const batch = { event, metadata, items, receivedAt };
+    this.lastBatchReceivedAt = receivedAt;
+    if (event === "messages.upsert" && items.messages.length) {
+      let newest = 0;
+      for (const message of items.messages) {
+        const timestamp = normalizeTimestamp(message.messageTimestamp);
+        if (timestamp > newest && timestamp < 8640000000000) newest = timestamp;
+      }
+      this.lastMessageBatchAt = receivedAt;
+      this.lastMessageBatchNewestAt = newest ? new Date(newest * 1000).toISOString() : null;
+    }
+    this.pendingBatches.add(batch);
+    return this.#queueIngest("classify incoming batch", async () => {
+      batch.classified = true;
+      await this.blocklist.loadIfChanged();
+      this.#applyBatch(batch);
+    });
   }
 
-  async #filterHistory(payload = {}) {
-    const contacts = await this.#filterJidItems(
-      payload.contacts ?? [],
-      (contact) => [contact?.id, contact?.lidJid, contact?.pnJid]
-    );
-    const chats = await this.#filterJidItems(
-      payload.chats ?? [],
-      (chat) => [chat?.id, chat?.lidJid, chat?.pnJid]
-    );
-    const messages = await this.#filterJidItems(
-      payload.messages ?? [],
-      (message) => [
-        message?.key?.remoteJid,
-        message?.key?.remoteJidAlt,
-        message?.key?.participant,
-        message?.key?.participantAlt
-      ]
-    );
-
-    return {
-      ...payload,
-      contacts,
-      chats,
-      messages
-    };
+  #applyBatch(batch) {
+    const ready = {};
+    let waiting = false;
+    let count = 0;
+    for (const [kind, items] of Object.entries(batch.items)) {
+      const deferred = [];
+      ready[kind] = [];
+      for (const item of items) {
+        const ids = identityFields[kind](item);
+        if (ids.some((id) => this.blocklist.isBlockedJidSync(id))) continue;
+        if (ids.some((id) => this.blocklist.needsResolution(id))) {
+          deferred.push(item);
+        } else {
+          ready[kind].push(item);
+          count++;
+        }
+      }
+      batch.items[kind] = deferred;
+      if (deferred.length) waiting = true;
+    }
+    if (!waiting) this.pendingBatches.delete(batch);
+    if (!count && waiting) return;
+    this.lastBatchAppliedAt = new Date().toISOString();
+    if (batch.event === "messaging-history.set") {
+      const payload = { ...batch.metadata, ...ready };
+      if (waiting) payload.isLatest = false;
+      this.store.ingestHistory(payload);
+      this.events.emit(batch.event, payload);
+    } else if (ready.messages) {
+      for (const item of ready.messages) this.store.ingestMessage(item);
+      if (count) this.events.emit(batch.event, { ...batch.metadata, messages: ready.messages });
+    } else {
+      for (const contact of ready.contacts ?? []) this.store.upsertContact(contact);
+      for (const chat of ready.chats ?? []) this.store.upsertChat(chat);
+      if (count) this.events.emit(batch.event, ready.contacts ?? ready.chats);
+    }
   }
 
   async start({ printQrToTerminal = false, force = false } = {}) {
@@ -318,6 +385,12 @@ export class WhatsAppRuntime {
       logger: this.logger
     });
 
+    this.attachSocket(socket, { printQrToTerminal, saveCreds });
+    return socket;
+  }
+
+  attachSocket(socket, { printQrToTerminal = false, saveCreds }) {
+    this.pendingNotificationsAt = null;
     this.socket = socket;
     this.events.emit("socket.ready", socket);
 
@@ -328,74 +401,19 @@ export class WhatsAppRuntime {
     });
 
     socket.ev.on("messaging-history.set", (payload) => {
-      this.#queueIngest("filter WhatsApp history", async () => {
-        const filtered = await this.#filterHistory(payload);
-        this.store.ingestHistory(filtered);
-        this.events.emit("messaging-history.set", filtered);
-      });
+      const { contacts = [], chats = [], messages = [], ...metadata } = payload;
+      this.receiveBatch("messaging-history.set", metadata, { contacts, chats, messages });
     });
-
-    socket.ev.on("contacts.upsert", (contacts) => {
-      this.#queueIngest("filter WhatsApp contacts", async () => {
-        const filtered = await this.#filterJidItems(
-          contacts,
-          (contact) => [contact?.id, contact?.lidJid, contact?.pnJid]
-        );
-        for (const contact of filtered) {
-          this.store.upsertContact(contact);
-        }
-        if (filtered.length) {
-          this.events.emit("contacts.upsert", filtered);
-        }
-      });
-    });
-
-    socket.ev.on("contacts.update", (contacts) => {
-      this.#queueIngest("filter WhatsApp contact updates", async () => {
-        const filtered = await this.#filterJidItems(
-          contacts,
-          (contact) => [contact?.id, contact?.lidJid, contact?.pnJid]
-        );
-        for (const contact of filtered) {
-          this.store.upsertContact(contact);
-        }
-        if (filtered.length) {
-          this.events.emit("contacts.update", filtered);
-        }
-      });
-    });
-
-    socket.ev.on("chats.upsert", (chats) => {
-      this.#queueIngest("filter WhatsApp chats", async () => {
-        const filtered = await this.#filterJidItems(
-          chats,
-          (chat) => [chat?.id, chat?.lidJid, chat?.pnJid]
-        );
-        for (const chat of filtered) {
-          this.store.upsertChat(chat);
-        }
-        if (filtered.length) {
-          this.events.emit("chats.upsert", filtered);
-        }
-      });
-    });
-
-    socket.ev.on("chats.update", (chats) => {
-      this.#queueIngest("filter WhatsApp chat updates", async () => {
-        const filtered = await this.#filterJidItems(
-          chats,
-          (chat) => [chat?.id, chat?.lidJid, chat?.pnJid]
-        );
-        for (const chat of filtered) {
-          this.store.upsertChat(chat);
-        }
-        if (filtered.length) {
-          this.events.emit("chats.update", filtered);
-        }
-      });
-    });
+    for (const kind of ["contacts", "chats"]) {
+      for (const action of ["upsert", "update"]) {
+        const event = `${kind}.${action}`;
+        socket.ev.on(event, (items) => this.receiveBatch(event, {}, { [kind]: items }));
+      }
+    }
 
     socket.ev.on("connection.update", (update) => {
+      if (socket !== this.socket) return;
+      if (update.receivedPendingNotifications) this.pendingNotificationsAt = new Date().toISOString();
       if (update.qr) {
         this.state.lastQrAt = new Date().toISOString();
         this.state.status = "awaiting_qr_scan";
@@ -414,7 +432,7 @@ export class WhatsAppRuntime {
       if (update.connection === "open") {
         this.state.status = "connected";
         this.state.user = socket.user ?? null;
-        this.state.lastDisconnect = null;
+        this.lastOpenedAt = new Date().toISOString();
         this.state.currentQrText = null;
         this.state.hasCreds = this.hasSavedCreds();
         this.store.updateMeta({
@@ -464,26 +482,8 @@ export class WhatsAppRuntime {
     });
 
     socket.ev.on("messages.upsert", (payload) => {
-      this.#queueIngest("filter WhatsApp messages", async () => {
-        const messages = await this.#filterJidItems(
-          payload.messages ?? [],
-          (message) => [
-            message?.key?.remoteJid,
-            message?.key?.remoteJidAlt,
-            message?.key?.participant,
-            message?.key?.participantAlt
-          ]
-        );
-        for (const message of messages) {
-          this.store.ingestMessage(message);
-        }
-        if (messages.length) {
-          this.events.emit("messages.upsert", {
-            ...payload,
-            messages
-          });
-        }
-      });
+      const { messages = [], ...metadata } = payload;
+      this.receiveBatch("messages.upsert", metadata, { messages });
     });
 
     return socket;

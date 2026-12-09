@@ -26,6 +26,7 @@ async function writeStatus(status = "running") {
     status,
     heartbeatAt: new Date().toISOString(),
     whatsappStatus: summary.status,
+    freshness: summary.freshness,
     whatsappUserId: summary.user?.id ?? null,
     whatsappLastDisconnect: summary.lastDisconnect ?? null
   });

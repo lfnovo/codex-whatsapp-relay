@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+import { syncFreshnessLines } from "./sync-freshness.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -107,6 +109,7 @@ async function ensureDirectRuntimeAvailable(action) {
 function syncSummaryLines(processStatus) {
   const lines = [
     "mode: sync-only",
+    ...syncFreshnessLines(processStatus),
     `running: ${processStatus.running ? "yes" : "no"}`,
     `process_status: ${processStatus.process.status ?? "stopped"}`,
     `whatsapp_status: ${processStatus.process.whatsappStatus ?? "idle"}`,
@@ -279,7 +282,7 @@ async function resolveChatOrError({ personRef, chatId, chatName }) {
 
 const server = new McpServer({
   name: "whatsapp-relay",
-  version: "0.2.0"
+  version: createRequire(import.meta.url)("../../../package.json").version
 });
 
 server.tool(
@@ -369,7 +372,7 @@ server.tool(
         lines.push(`user: ${bridgeState.processStatus.process.whatsappUserId}`);
       }
     } else if (syncState.running) {
-      lines.push("live_session_owner: sync-only");
+      lines.push("live_session_owner: sync-only", ...syncFreshnessLines(syncState));
       lines.push("codex_control: disabled");
       lines.push("outbound_messages: disabled");
       if (syncState.process.whatsappUserId) {

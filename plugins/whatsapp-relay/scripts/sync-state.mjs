@@ -10,6 +10,7 @@ function defaultProcess() {
     startedAt: null,
     heartbeatAt: null,
     whatsappStatus: "idle",
+    freshness: null,
     whatsappUserId: null,
     whatsappLastDisconnect: null
   };

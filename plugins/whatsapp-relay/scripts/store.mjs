@@ -16,7 +16,7 @@ function emptyStore() {
   };
 }
 
-function normalizeTimestamp(value) {
+export function normalizeTimestamp(value) {
   if (value === undefined || value === null) {
     return null;
   }
@@ -143,11 +143,25 @@ function preferredChatName(chat, contact) {
   );
 }
 
+function newestMessageAt(messages) {
+  let newest = 0;
+  for (const chat of Object.values(messages)) {
+    for (const message of chat) {
+      if (message.timestamp > newest && message.timestamp < 8640000000000) newest = message.timestamp;
+    }
+  }
+  return newest ? new Date(newest * 1000).toISOString() : null;
+}
+
 export class WhatsAppStore {
   constructor(filePath) {
     this.filePath = filePath;
     this.data = emptyStore();
     this.pendingSave = null;
+    this.revision = 0;
+    this.diskStatus = {
+      lastSavedAt: null, newestPersistedMessageAt: null, dirtySince: null, saveErrorAt: null
+    };
     this.loadedMtimeMs = 0;
   }
 
@@ -169,6 +183,8 @@ export class WhatsAppStore {
       };
       await fs.chmod(this.filePath, 0o600);
       this.loadedMtimeMs = (await fs.stat(this.filePath)).mtimeMs;
+      this.diskStatus.lastSavedAt = new Date(this.loadedMtimeMs).toISOString();
+      this.diskStatus.newestPersistedMessageAt = newestMessageAt(this.data.messages);
     } catch (error) {
       if (error?.code !== "ENOENT") {
         throw error;
@@ -198,6 +214,21 @@ export class WhatsAppStore {
   }
 
   async save() {
+    const revision = this.revision;
+    const newest = newestMessageAt(this.data.messages);
+    try {
+      await this.writeSnapshot();
+      this.diskStatus.lastSavedAt = new Date().toISOString();
+      this.diskStatus.newestPersistedMessageAt = newest;
+      this.diskStatus.saveErrorAt = null;
+      if (this.revision === revision) this.diskStatus.dirtySince = null;
+    } catch (error) {
+      this.diskStatus.saveErrorAt = new Date().toISOString();
+      throw error;
+    }
+  }
+
+  async writeSnapshot() {
     this.data.meta.updatedAt = new Date().toISOString();
     const directory = path.dirname(this.filePath);
     const tempFile = path.join(
@@ -213,6 +244,8 @@ export class WhatsAppStore {
   }
 
   scheduleSave() {
+    this.revision++;
+    this.diskStatus.dirtySince ??= new Date().toISOString();
     if (this.pendingSave) {
       clearTimeout(this.pendingSave);
     }
@@ -398,7 +431,7 @@ export class WhatsAppStore {
           }
         : {}),
       unreadCount:
-        incrementUnread && !messageEntry.fromMe
+        incrementUnread && existingIndex < 0 && !messageEntry.fromMe
           ? (currentChat.unreadCount ?? 0) + 1
           : currentChat.unreadCount ?? 0,
       updatedAt: new Date().toISOString()

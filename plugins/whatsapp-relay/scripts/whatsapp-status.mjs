@@ -1,3 +1,4 @@
+import { syncFreshnessLines } from "./sync-freshness.mjs";
 import { ControllerConfigStore } from "./controller-config.mjs";
 import { getControllerProcessStatus } from "./controller-process.mjs";
 import { WhatsAppRuntime } from "./runtime.mjs";
@@ -43,6 +44,7 @@ if (syncProcessStatus.running) {
     `status: ${syncProcessStatus.process.whatsappStatus ?? "connected_in_background"}\n`
   );
   process.stdout.write("live_session_owner: sync-only\n");
+  process.stdout.write(syncFreshnessLines(syncProcessStatus).join("\n") + "\n");
   process.stdout.write("codex_control: disabled\n");
   process.stdout.write("outbound_messages: disabled\n");
   if (syncProcessStatus.process.whatsappUserId) {

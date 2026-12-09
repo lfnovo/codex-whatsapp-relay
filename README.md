@@ -29,7 +29,7 @@ Paste this prompt into Codex:
 Install the WhatsApp Relay plugin globally for my user account.
 
 Use this repository as the source:
-https://github.com/abuiles/codex-whatsapp-relay
+https://github.com/lfnovo/codex-whatsapp-relay
 
 Install the current release tag:
 v0.4.3
@@ -38,6 +38,7 @@ Do all of the following:
 
 1. Clone the repo into ~/.codex/plugins/whatsapp-relay if it does not exist yet.
 2. If it already exists, fetch tags and check out v0.4.3 without deleting unrelated user files.
+   Fetch the tag from the fork URL above if the existing origin points elsewhere.
 3. Run npm install inside ~/.codex/plugins/whatsapp-relay.
 4. Create or update ~/.agents/plugins/marketplace.json so it contains a personal marketplace entry for this plugin.
 5. Keep any existing marketplace entries that are already there.
@@ -86,7 +87,10 @@ Use sync-only mode when you want Codex to have a current local cache but do not
 want WhatsApp messages to control Codex.
 
 - `whatsapp_start_sync` starts a detached background process.
-- `whatsapp_sync_status` reports its process and WhatsApp connection state.
+- `whatsapp_sync_status` reports process and socket state, server catch-up, incoming and applied batches, oldest queued batch, last successful cache write and newest persisted message time.
+- `catching_up` means the server has yet to signal pending notifications received, or some local batches still await classification. `receiving_delayed_messages` means a batch arrived in the last 30 seconds whose newest message was already at least five minutes old. A quiet account can report `no_pending_observed` with an old message timestamp.
+- `heartbeat_stale` indicates more than 30 seconds without a daemon heartbeat. `awaiting_save` and `save_failed` distinguish unwritten changes from a failed disk write. Older daemons report `unknown` until upgraded.
+- Records awaiting identity resolution stay in daemon memory and retry on subsequent maintenance polls. They can be lost if the daemon exits before classification.
 - `whatsapp_stop_sync` stops it.
 - Incoming events update `store.json`; no inbound event is forwarded to
   `codex app-server`.

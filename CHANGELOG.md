@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Sync health and recovery
+
+- Sync status distinguishes daemon heartbeat, socket lifecycle, server catch-up, pending local batches and disk persistence. It reports delayed incoming messages and retains the last disconnect after reconnecting.
+- Blocklist maintenance runs one refresh at a time with bounded lookup waits. Safe items in a mixed batch proceed immediately. Unresolved items stay in memory and retry on later polls before they can be emitted or cached.
+- Semantic contact bindings can resolve a private chat from a stable person reference across sessions.
+
 ### Added
 
 - Background sync-only mode with MCP start, stop, and status tools. It keeps the local WhatsApp cache current without forwarding messages to Codex or enabling outbound sends.
