@@ -1,0 +1,27 @@
+README.md
+  s_ba27fc4a897426::t_f5e942beaea256 35,40
+package.json
+  s_ba27fc4a897426::t_f5e942beaea256 3
+CHANGELOG.md
+  s_ba27fc4a897426::t_f5e942beaea256 7-8
+plugins/whatsapp-relay/.codex-plugin/plugin.json
+  s_ba27fc4a897426::t_f5e942beaea256 3
+package-lock.json
+  s_ba27fc4a897426::t_18b27490bece0b 3,9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b236456716b4c7968e59b4dc0436fa3484c007a8",
+  "prompts": {},
+  "sessions": {
+    "s_ba27fc4a897426": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25ac3-3ef2-76c2-b6b0-4dedc27cc08a",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Luis Novo <lfnovo@gmail.com>"
+    }
+  }
+}
