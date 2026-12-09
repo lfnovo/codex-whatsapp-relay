@@ -165,7 +165,7 @@ export class WhatsAppStore {
     this.loadedMtimeMs = 0;
   }
 
-  async load() {
+  async load({ readOnly = false } = {}) {
     try {
       const raw = await fs.readFile(this.filePath, "utf8");
       const parsed = JSON.parse(raw);
@@ -181,12 +181,12 @@ export class WhatsAppStore {
         contacts: parsed.contacts ?? {},
         messages: parsed.messages ?? {}
       };
-      await fs.chmod(this.filePath, 0o600);
+      if (!readOnly) await fs.chmod(this.filePath, 0o600);
       this.loadedMtimeMs = (await fs.stat(this.filePath)).mtimeMs;
       this.diskStatus.lastSavedAt = new Date(this.loadedMtimeMs).toISOString();
       this.diskStatus.newestPersistedMessageAt = newestMessageAt(this.data.messages);
     } catch (error) {
-      if (error?.code !== "ENOENT") {
+      if (readOnly || error?.code !== "ENOENT") {
         throw error;
       }
       this.loadedMtimeMs = 0;

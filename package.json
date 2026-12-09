@@ -17,13 +17,16 @@
     "whatsapp:tts:smoke": "node ./plugins/whatsapp-relay/scripts/voice-replier-smoke.mjs",
     "check": "node --check ./plugins/whatsapp-relay/scripts/*.mjs ./scripts/*.mjs",
     "test": "node --test ./plugins/whatsapp-relay/scripts/*.test.mjs ./scripts/*.test.mjs",
-    "release:prepare": "node ./scripts/release.mjs"
+    "release:prepare": "node ./scripts/release.mjs",
+    "whatsapp:remote": "node ./plugins/whatsapp-relay/scripts/remote-server.mjs",
+    "mac-mini:prepare": "node ./scripts/prepare-mac-mini.mjs"
   },
   "dependencies": {
     "@hapi/boom": "^10.0.1",
     "@modelcontextprotocol/sdk": "^1.28.0",
     "@whiskeysockets/baileys": "7.2.0",
     "franc": "^6.2.0",
+    "jose": "6.2.4",
     "link-preview-js": "^3.2.0",
     "pino": "^9.9.4",
     "qrcode-terminal": "^0.12.0",

@@ -96,7 +96,8 @@ export function parseBlocklist(text) {
 }
 
 export class WhatsAppBlocklist {
-  constructor(filePath = blocklistFile, { retryDelayMs = 10_000, lookupTimeoutMs = 5_000 } = {}) {
+  constructor(filePath = blocklistFile, { retryDelayMs = 10_000, lookupTimeoutMs = 5_000, readOnly = false } = {}) {
+    this.readOnly = readOnly;
     this.retryDelayMs = retryDelayMs;
     this.lookupTimeoutMs = lookupTimeoutMs;
     this.lookups = new WeakMap();
@@ -146,10 +147,10 @@ export class WhatsAppBlocklist {
       this.verifiedLids.clear();
       this.invalidLines = parsed.invalidLines;
       this.loadedMtimeMs = stat.mtimeMs;
-      await fs.chmod(this.filePath, 0o600);
+      if (!this.readOnly) await fs.chmod(this.filePath, 0o600);
       return true;
     } catch (error) {
-      if (error?.code !== "ENOENT") {
+      if (this.readOnly || error?.code !== "ENOENT") {
         throw error;
       }
 
@@ -213,8 +214,8 @@ export class WhatsAppBlocklist {
   }
 
   // Read only identity mappings, never auth credentials or session keys.
-  async resolveLocalMappings(directory) {
-    await this.loadIfChanged();
+  async resolveLocalMappings(directory, { reload = true } = {}) {
+    if (reload) await this.loadIfChanged();
     const policy = this.phoneAliases;
     for (const number of policy) {
       try {

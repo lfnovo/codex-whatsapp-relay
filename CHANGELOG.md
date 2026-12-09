@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- An OAuth-protected Streamable HTTP MCP server for listing chats, reading cached messages and checking sync health. Remote reads honor the blocklist and never open a WhatsApp socket.
+- Mac mini launch agent preparation and a migration guide for transferring one live session, connecting remote clients and rolling back.
+
 ## [0.5.1] - 2026-12-09
 
 ### Fixed

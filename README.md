@@ -21,6 +21,10 @@ The controller bridge is now project-aware. One chat can keep `api` busy, switch
 - talk to Codex with voice notes and get local voice-note replies back
 - resume the same work later in your terminal with `codex resume`
 
+## Remote read-only MCP
+
+Host the sync-only process on an always-on Mac mini and serve its filtered cache to OAuth clients at an HTTPS MCP endpoint. [Mac mini setup, migration and rollback](docs/mac-mini.md) covers preparation before cutover, launch agents, ChatGPT and Codex configuration, and end-to-end checks.
+
 ## Install In Codex
 
 Paste this prompt into Codex:
