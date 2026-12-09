@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Upgrade Baileys to 7.2.0 so the live socket requests successive offline batches and acknowledges status updates during catch-up.
+
 ## [0.5.0] - 2026-12-09
 
 ### Sync health and recovery
