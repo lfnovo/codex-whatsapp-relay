@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-09
+
 ### Added
 
 - An optional remote text-send tool uses the current WhatsApp connection and enforces the owner identity, delegated send scope and filtered recipient list.
