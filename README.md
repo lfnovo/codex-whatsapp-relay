@@ -36,12 +36,12 @@ Use this repository as the source:
 https://github.com/lfnovo/codex-whatsapp-relay
 
 Install the current release tag:
-v0.5.1
+v0.6.0
 
 Do all of the following:
 
 1. Clone the repo into ~/.codex/plugins/whatsapp-relay if it does not exist yet.
-2. If it already exists, fetch tags and check out v0.5.1 without deleting unrelated user files.
+2. If it already exists, fetch tags and check out v0.6.0 without deleting unrelated user files.
    Fetch the tag from the fork URL above if the existing origin points elsewhere.
 3. Run npm install inside ~/.codex/plugins/whatsapp-relay.
 4. Create or update ~/.agents/plugins/marketplace.json so it contains a personal marketplace entry for this plugin.

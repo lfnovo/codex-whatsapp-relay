@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
 ### Added
 
 - An OAuth-protected Streamable HTTP MCP server for listing chats, reading cached messages and checking sync health. Remote reads honor the blocklist and never open a WhatsApp socket.
