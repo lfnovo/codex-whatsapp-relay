@@ -1,0 +1,45 @@
+plugins/whatsapp-relay/scripts/remote-reader.mjs
+  s_ba27fc4a897426::t_36c0569da47ff5 70-74,97-98
+CHANGELOG.md
+  s_ba27fc4a897426::t_85c6e82344ee36 7-11
+docs/mac-mini.md
+  s_ba27fc4a897426::t_85c6e82344ee36 11,20,59-71,86-88,116
+README.md
+  s_ba27fc4a897426::t_85c6e82344ee36 24,26
+  s_ba27fc4a897426::t_80d0c38eafee8d 101,103
+plugins/whatsapp-relay/scripts/sync-daemon.mjs
+  s_ba27fc4a897426::t_36c0569da47ff5 10-12,20,34,55-57,98-104
+plugins/whatsapp-relay/scripts/whatsapp-status.mjs
+  s_ba27fc4a897426::t_36c0569da47ff5 49
+plugins/whatsapp-relay/scripts/remote-server.test.mjs
+  s_ba27fc4a897426::t_85c6e82344ee36 115-116
+  s_ba27fc4a897426::t_a8e56d33bed97f 6-7,35-45,86-109
+plugins/whatsapp-relay/skills/whatsapp-relay/SKILL.md
+  s_ba27fc4a897426::t_85c6e82344ee36 30,32
+plugins/whatsapp-relay/scripts/mcp-server.mjs
+  s_ba27fc4a897426::t_85c6e82344ee36 445
+  s_ba27fc4a897426::t_36c0569da47ff5 117,377
+plugins/whatsapp-relay/scripts/remote-server.mjs
+  s_ba27fc4a897426::t_36c0569da47ff5 12-13,15,35,38-39,57-68,72,79,98-99,117
+plugins/whatsapp-relay/scripts/remote-send.test.mjs
+  s_ba27fc4a897426::t_ef36a22303aeba 1-27
+plugins/whatsapp-relay/scripts/remote-send.mjs
+  s_ba27fc4a897426::t_9d368bec8e37b7 1-59,65-89,94-140
+  s_ba27fc4a897426::t_85c6e82344ee36 60-64,90-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2c527a323eaf0db8f36e9ae0258f30fd9e24cb6a",
+  "prompts": {},
+  "sessions": {
+    "s_ba27fc4a897426": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25ac3-3ef2-76c2-b6b0-4dedc27cc08a",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Luis Novo <lfnovo@gmail.com>"
+    }
+  }
+}
