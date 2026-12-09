@@ -1,0 +1,74 @@
+plugins/whatsapp-relay/skills/whatsapp-relay/SKILL.md
+  s_ba27fc4a897426::t_bc795abc20231c 24,26-51,55,81,83-85,97-100
+plugins/whatsapp-relay/scripts/blocklist.test.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 1-110
+plugins/whatsapp-relay/scripts/sync-state.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 1-91
+plugins/whatsapp-relay/scripts/sync-daemon.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 1-125
+plugins/whatsapp-relay/scripts/store.test.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 1-94
+plugins/whatsapp-relay/scripts/controller-process.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 64
+README.md
+  s_ba27fc4a897426::t_bc795abc20231c 14,83-125
+  s_ba27fc4a897426::t_1c652ab7cb1166 126
+plugins/whatsapp-relay/scripts/mcp-server.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 5,17,19-23,30,33,89-92,98-102,107-147,221-249,251-258,264,274-276,291-305,335-338,340-348,350-351,358-359,371-377,393,395,407-492,592-598,689,702-774,777,779,784,786,806,811,814,843,845,850,852-856,870-874,877
+plugins/whatsapp-relay/scripts/blocklist.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 1-287
+plugins/whatsapp-relay/scripts/controller-owner.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 54-55,63-64
+package.json
+  s_ba27fc4a897426::t_bc795abc20231c 13
+plugins/whatsapp-relay/scripts/controller-bridge.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 3654-3657
+plugins/whatsapp-relay/scripts/paths.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 13,20-30,40-50
+plugins/whatsapp-relay/.mcp.json
+  s_ba27fc4a897426::t_bc795abc20231c 2-9
+CHANGELOG.md
+  s_ba27fc4a897426::t_bc795abc20231c 7-17
+plugins/whatsapp-relay/scripts/runtime-blocklist.test.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 1-67
+plugins/whatsapp-relay/scripts/sync-process.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 1-115
+plugins/whatsapp-relay/scripts/contact-bindings.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 1-109
+plugins/whatsapp-relay/scripts/sync-state.test.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 1-36
+.gitignore
+  s_ba27fc4a897426::t_bc795abc20231c 12-14,18-21
+plugins/whatsapp-relay/scripts/runtime.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 17,145-149,152-153,159-160,175-178,189-285,331-335,339-350,354-365,369-380,384-395,426-432,467-486
+plugins/whatsapp-relay/scripts/store.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 2,151,170-171,176-196,202-212,228-235,273-274,295-296,349-350,410-513
+  s_ba27fc4a897426::t_fc1dabf5b7dd1e 514
+plugins/whatsapp-relay/scripts/whatsapp-status.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 4,17,19-20,41-53,55
+  s_ba27fc4a897426::t_b6520700199680 54,56-58
+plugins/whatsapp-relay/scripts/controller-owner.test.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 47-65
+plugins/whatsapp-relay/scripts/contact-bindings.test.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 1-52
+plugins/whatsapp-relay/scripts/controller-daemon.mjs
+  s_ba27fc4a897426::t_bc795abc20231c 73-75,79
+package-lock.json
+  s_ba27fc4a897426::t_25245732f5f783 1-2796
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "78a5e4fe8e7f6c11ebd70f9a7e60a51257acefc8",
+  "prompts": {},
+  "sessions": {
+    "s_ba27fc4a897426": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25ac3-3ef2-76c2-b6b0-4dedc27cc08a",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Luis Novo <lfnovo@gmail.com>"
+    }
+  }
+}
