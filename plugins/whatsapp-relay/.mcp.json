@@ -1,11 +1,11 @@
 {
-  "mcpServers": {
-    "whatsapp-relay": {
-      "type": "stdio",
-      "command": "node",
-      "args": [
-        "./plugins/whatsapp-relay/scripts/mcp-server.mjs"
-      ]
-    }
+  "whatsapp-relay": {
+    "type": "stdio",
+    "command": "node",
+    "args": [
+      "--input-type=module",
+      "-e",
+      "import { homedir } from 'node:os'; import { join } from 'node:path'; import { pathToFileURL } from 'node:url'; await import(pathToFileURL(join(homedir(), '.codex/plugins/whatsapp-relay/plugins/whatsapp-relay/scripts/mcp-server.mjs')).href)"
+    ]
   }
 }

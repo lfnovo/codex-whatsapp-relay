@@ -11,6 +11,7 @@ The controller bridge is now project-aware. One chat can keep `api` busy, switch
 ## What You Can Do
 
 - link your local WhatsApp account to Codex with one QR scan
+- keep the local chat cache current in background sync-only mode
 - read chats, inspect cached messages, sync history, and send WhatsApp replies from Codex
 - treat one allowed WhatsApp chat like a lightweight Codex client
 - keep multiple projects alive from one chat and switch between them without losing session state
@@ -78,6 +79,50 @@ Your phone <-> WhatsApp Relay daemon <-> WhatsApp session
 1. Link a local WhatsApp session by scanning the QR shown in Codex output.
 2. Codex can inspect chats, read cached messages, sync history, and send replies through MCP tools.
 3. If you enable phone control, allowed direct chats continue a persistent `codex app-server` thread from WhatsApp.
+
+## Background Sync Without Phone Control
+
+Use sync-only mode when you want Codex to have a current local cache but do not
+want WhatsApp messages to control Codex.
+
+- `whatsapp_start_sync` starts a detached background process.
+- `whatsapp_sync_status` reports its process and WhatsApp connection state.
+- `whatsapp_stop_sync` stops it.
+- Incoming events update `store.json`; no inbound event is forwarded to
+  `codex app-server`.
+- The daemon has no outbound queue and cannot send WhatsApp messages.
+- Cached chat listing and message reads keep working while it runs.
+- Stop sync-only mode before sending a message or requesting older history,
+  because only one process may own the live WhatsApp session at a time.
+
+The process survives Codex restarts, but it is not registered as an operating
+system login service. Start it again after a machine reboot.
+
+## Cache Blocklist
+
+Use `~/.config/whatsapp-relay/blocklist.txt` to keep selected people out of the
+Relay cache. Add one international phone number per line:
+
+```text
+# Personal contacts that the Relay must ignore
++55 (11) 99999-0000
+5511888881111 # formatting and inline comments are allowed
+```
+
+The Relay normalizes formatting, resolves WhatsApp's opaque LID identifiers back
+to phone numbers, and applies the blocklist before writing to `store.json`.
+Blocked direct chats and contacts are excluded. In groups, messages authored by
+a blocked participant are excluded while the rest of the group remains cached.
+
+The file is reloaded within about 10 seconds. When it changes, matching records
+already present in the local cache are purged. Use `whatsapp_blocklist_status`
+to inspect the file path, entry count, and invalid line numbers without exposing
+the numbers themselves.
+
+Set `WHATSAPP_RELAY_BLOCKLIST_FILE` to use another path. The file should be
+private (`0600`). This filter covers Relay chat content; WhatsApp's underlying
+linked-device authentication and cryptographic state may still contain protocol
+metadata required to receive and decrypt traffic.
 
 ## Multi-Project Mental Model
 

@@ -14,6 +14,7 @@ import makeWASocket, {
 import pino from "pino";
 
 import { authDir, credsFile, ensureRuntimeDirs, runtimeFile, storeFile } from "./paths.mjs";
+import { WhatsAppBlocklist } from "./blocklist.mjs";
 import { WhatsAppStore } from "./store.mjs";
 
 const require = createRequire(import.meta.url);
@@ -141,14 +142,22 @@ function payloadHasChat(payload, chatId) {
 }
 
 export class WhatsAppRuntime {
-  constructor({ logLevel = "warn" } = {}) {
+  constructor({
+    logLevel = "warn",
+    blocklist = new WhatsAppBlocklist(),
+    mappingDirectory = authDir
+  } = {}) {
     this.logger = createLogger(logLevel);
     this.store = new WhatsAppStore(storeFile);
+    this.blocklist = blocklist;
+    this.mappingDirectory = mappingDirectory;
     this.events = new EventEmitter();
     this.socket = null;
     this.startPromise = null;
     this.shouldRenderQr = false;
     this.closing = false;
+    this.ingestQueue = Promise.resolve();
+    this.blocklistPoller = null;
     this.state = {
       status: "idle",
       hasCreds: existsSync(credsFile),
@@ -163,7 +172,10 @@ export class WhatsAppRuntime {
 
   async initialize() {
     await ensureRuntimeDirs();
-    await this.store.load();
+    await Promise.all([
+      this.store.load(),
+      this.blocklist.loadIfChanged({ force: true })
+    ]);
   }
 
   hasSavedCreds() {
@@ -174,7 +186,103 @@ export class WhatsAppRuntime {
     return {
       ...this.state,
       hasCreds: this.hasSavedCreds(),
-      recentChatCount: Object.keys(this.store.data.chats ?? {}).length
+      recentChatCount: Object.keys(this.store.data.chats ?? {}).length,
+      blocklist: this.blocklist.summary()
+    };
+  }
+
+  #queueIngest(label, task) {
+    const run = this.ingestQueue.then(task);
+    this.ingestQueue = run.catch((error) => {
+      console.error(`failed to ${label}`, error);
+    });
+    return run;
+  }
+
+  async #refreshBlocklist({ force = false } = {}) {
+    const changed = await this.blocklist.loadIfChanged({ force });
+    if (this.blocklist.invalidLines.length) {
+      console.error(
+        `WhatsApp blocklist ignored invalid line(s): ${this.blocklist.invalidLines.join(", ")}`
+      );
+    }
+
+    await this.blocklist.resolveLocalMappings(this.mappingDirectory);
+    let resolutionError;
+    try {
+      if (this.socket) {
+        await this.blocklist.resolveJids(this.store.listStoredJids(), this.socket);
+      }
+    } catch (error) {
+      resolutionError = error;
+    }
+    // Known identities must be purged even when a network lookup fails.
+    // Every poll retries cleanup, independently of the file's modification time.
+    const purged = this.store.purgeBlocked((jid) =>
+      this.blocklist.isBlockedJidSync(jid)
+    );
+    if (purged.changed) {
+      await this.store.flushSave();
+    }
+
+    if (resolutionError) throw resolutionError;
+    return {
+      changed,
+      purged,
+      ...this.blocklist.summary()
+    };
+  }
+
+  refreshBlocklist(options = {}) {
+    return this.#queueIngest("refresh WhatsApp blocklist", () =>
+      this.#refreshBlocklist(options)
+    );
+  }
+
+  async prepareCachedRead() {
+    return this.#queueIngest("filter WhatsApp cached read", async () => {
+      await this.store.reloadIfChanged();
+      await this.blocklist.resolveLocalMappings(this.mappingDirectory);
+      // MCP readers never rewrite the cache owned by the live daemon.
+      return this.store.purgeBlocked(
+        (jid) => this.blocklist.isBlockedJidSync(jid), { persist: false }
+      );
+    });
+  }
+
+  async #filterJidItems(items, getJids) {
+    await this.blocklist.resolveLocalMappings(this.mappingDirectory);
+    const jids = items.flatMap(getJids).filter(Boolean);
+    await this.blocklist.resolveJids(jids, this.socket);
+    return items.filter((item) =>
+      getJids(item).every((jid) => !this.blocklist.isBlockedJidSync(jid))
+    );
+  }
+
+  async #filterHistory(payload = {}) {
+    const contacts = await this.#filterJidItems(
+      payload.contacts ?? [],
+      (contact) => [contact?.id, contact?.lidJid, contact?.pnJid]
+    );
+    const chats = await this.#filterJidItems(
+      payload.chats ?? [],
+      (chat) => [chat?.id, chat?.lidJid, chat?.pnJid]
+    );
+    const messages = await this.#filterJidItems(
+      payload.messages ?? [],
+      (message) => [
+        message?.key?.remoteJid,
+        message?.key?.remoteJidAlt,
+        message?.key?.participant,
+        message?.key?.participantAlt
+      ]
+    );
+
+    return {
+      ...payload,
+      contacts,
+      chats,
+      messages
     };
   }
 
@@ -220,42 +328,71 @@ export class WhatsAppRuntime {
     });
 
     socket.ev.on("messaging-history.set", (payload) => {
-      this.store.ingestHistory(payload);
-      this.events.emit("messaging-history.set", payload);
+      this.#queueIngest("filter WhatsApp history", async () => {
+        const filtered = await this.#filterHistory(payload);
+        this.store.ingestHistory(filtered);
+        this.events.emit("messaging-history.set", filtered);
+      });
     });
 
     socket.ev.on("contacts.upsert", (contacts) => {
-      for (const contact of contacts) {
-        this.store.upsertContact(contact);
-      }
-      this.events.emit("contacts.upsert", contacts);
+      this.#queueIngest("filter WhatsApp contacts", async () => {
+        const filtered = await this.#filterJidItems(
+          contacts,
+          (contact) => [contact?.id, contact?.lidJid, contact?.pnJid]
+        );
+        for (const contact of filtered) {
+          this.store.upsertContact(contact);
+        }
+        if (filtered.length) {
+          this.events.emit("contacts.upsert", filtered);
+        }
+      });
     });
 
     socket.ev.on("contacts.update", (contacts) => {
-      for (const contact of contacts) {
-        this.store.upsertContact(contact);
-      }
-      this.events.emit("contacts.update", contacts);
+      this.#queueIngest("filter WhatsApp contact updates", async () => {
+        const filtered = await this.#filterJidItems(
+          contacts,
+          (contact) => [contact?.id, contact?.lidJid, contact?.pnJid]
+        );
+        for (const contact of filtered) {
+          this.store.upsertContact(contact);
+        }
+        if (filtered.length) {
+          this.events.emit("contacts.update", filtered);
+        }
+      });
     });
 
     socket.ev.on("chats.upsert", (chats) => {
-      for (const chat of chats) {
-        this.store.upsertChat(chat);
-      }
-      this.events.emit("chats.upsert", chats);
+      this.#queueIngest("filter WhatsApp chats", async () => {
+        const filtered = await this.#filterJidItems(
+          chats,
+          (chat) => [chat?.id, chat?.lidJid, chat?.pnJid]
+        );
+        for (const chat of filtered) {
+          this.store.upsertChat(chat);
+        }
+        if (filtered.length) {
+          this.events.emit("chats.upsert", filtered);
+        }
+      });
     });
 
     socket.ev.on("chats.update", (chats) => {
-      for (const chat of chats) {
-        this.store.upsertChat(chat);
-      }
-      this.events.emit("chats.update", chats);
-    });
-
-    socket.ev.on("messages.upsert", ({ messages }) => {
-      for (const message of messages ?? []) {
-        this.store.ingestMessage(message);
-      }
+      this.#queueIngest("filter WhatsApp chat updates", async () => {
+        const filtered = await this.#filterJidItems(
+          chats,
+          (chat) => [chat?.id, chat?.lidJid, chat?.pnJid]
+        );
+        for (const chat of filtered) {
+          this.store.upsertChat(chat);
+        }
+        if (filtered.length) {
+          this.events.emit("chats.update", filtered);
+        }
+      });
     });
 
     socket.ev.on("connection.update", (update) => {
@@ -286,6 +423,13 @@ export class WhatsAppRuntime {
             user: socket.user ?? null
           }
         });
+        this.refreshBlocklist({ force: true }).catch(() => {});
+        if (!this.blocklistPoller) {
+          this.blocklistPoller = setInterval(() => {
+            this.refreshBlocklist().catch(() => {});
+          }, 10_000);
+          this.blocklistPoller.unref?.();
+        }
       }
 
       if (update.connection === "close") {
@@ -320,7 +464,26 @@ export class WhatsAppRuntime {
     });
 
     socket.ev.on("messages.upsert", (payload) => {
-      this.events.emit("messages.upsert", payload);
+      this.#queueIngest("filter WhatsApp messages", async () => {
+        const messages = await this.#filterJidItems(
+          payload.messages ?? [],
+          (message) => [
+            message?.key?.remoteJid,
+            message?.key?.remoteJidAlt,
+            message?.key?.participant,
+            message?.key?.participantAlt
+          ]
+        );
+        for (const message of messages) {
+          this.store.ingestMessage(message);
+        }
+        if (messages.length) {
+          this.events.emit("messages.upsert", {
+            ...payload,
+            messages
+          });
+        }
+      });
     });
 
     return socket;

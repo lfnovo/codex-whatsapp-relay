@@ -44,6 +44,25 @@ test("claimGlobalControllerOwner prevents a second live owner from taking over",
 
     assert.equal(blocked.acquired, false);
     assert.equal(blocked.owner?.repoRoot, "/repo/first");
+    assert.equal(blocked.owner?.mode, "controller");
+  });
+});
+
+test("claimGlobalControllerOwner records sync-only ownership", async () => {
+  await withTempOwnerFile(async (ownerFile) => {
+    const claimed = await claimGlobalControllerOwner(
+      {
+        pid: process.pid,
+        repoRootPath: "/repo/sync",
+        pluginRootPath: "/plugin/sync",
+        mode: "sync-only"
+      },
+      ownerFile
+    );
+
+    assert.equal(claimed.acquired, true);
+    assert.equal(claimed.owner.mode, "sync-only");
+    assert.equal((await getGlobalControllerOwner(ownerFile))?.mode, "sync-only");
   });
 });
 

@@ -9,6 +9,13 @@ plugins/whatsapp-relay/data/controller-outbox/
 plugins/whatsapp-relay/data/controller-outbox.failed/
 plugins/whatsapp-relay/data/store.json
 plugins/whatsapp-relay/data/runtime.json
+plugins/whatsapp-relay/data/contact-bindings.json
+plugins/whatsapp-relay/data/sync-state.json
+plugins/whatsapp-relay/data/sync.log
 
 npm-debug.log*
 .worktrees
+controller-owner.json
+
+plugins/whatsapp-relay/data/*
+!plugins/whatsapp-relay/data/.gitkeep

@@ -61,7 +61,7 @@ export async function startControllerDaemon() {
   const globalOwner = await getGlobalControllerOwner();
   if (globalOwner && globalOwner.pid !== current.pid) {
     throw new Error(
-      `WhatsApp controller is already running from ${globalOwner.repoRoot} (pid ${globalOwner.pid}). Stop that bridge before starting another checkout.`
+      `The live WhatsApp session is already owned by ${globalOwner.mode ?? "controller"} from ${globalOwner.repoRoot} (pid ${globalOwner.pid}). Stop it before starting the controller bridge.`
     );
   }
 

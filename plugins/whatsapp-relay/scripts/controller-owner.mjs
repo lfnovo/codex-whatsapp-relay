@@ -51,7 +51,8 @@ export async function claimGlobalControllerOwner(
     pid = process.pid,
     repoRootPath = repoRoot,
     pluginRootPath = pluginRoot,
-    startedAt = new Date().toISOString()
+    startedAt = new Date().toISOString(),
+    mode = "controller"
   } = {},
   filePath = globalControllerOwnerFile
 ) {
@@ -59,7 +60,8 @@ export async function claimGlobalControllerOwner(
     pid,
     repoRoot: repoRootPath,
     pluginRoot: pluginRootPath,
-    startedAt
+    startedAt,
+    mode
   };
 
   await fs.mkdir(path.dirname(filePath), { recursive: true });

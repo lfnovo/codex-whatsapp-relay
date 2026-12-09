@@ -10,6 +10,7 @@
   "scripts": {
     "whatsapp:auth": "node ./plugins/whatsapp-relay/scripts/whatsapp-auth.mjs",
     "whatsapp:controller": "node ./plugins/whatsapp-relay/scripts/controller-daemon.mjs",
+    "whatsapp:sync": "node ./plugins/whatsapp-relay/scripts/sync-daemon.mjs",
     "whatsapp:install-chatterbox": "node ./plugins/whatsapp-relay/scripts/install-chatterbox.mjs",
     "whatsapp:mcp": "node ./plugins/whatsapp-relay/scripts/mcp-server.mjs",
     "whatsapp:status": "node ./plugins/whatsapp-relay/scripts/whatsapp-status.mjs",
