@@ -1,0 +1,58 @@
+plugins/whatsapp-relay/scripts/runtime.mjs
+  s_ba27fc4a897426::t_6b224c538a55d3 144-150,168-171,174-176,204-208,211-215,242-250,258,265,275-281,295-300,310-311,313,315,318-353,393,404-405,407-412,415-416,435,485-486
+  s_ba27fc4a897426::t_0dd06821a4e7df 18,172-173,209-210,301-309
+  s_ba27fc4a897426::t_9c0a663dfa1646 261-263,312,314,388-392
+  s_ba27fc4a897426::t_400280bc23d6d4 257,259-260,264
+CHANGELOG.md
+  s_ba27fc4a897426::t_0dd06821a4e7df 7-12
+plugins/whatsapp-relay/scripts/blocklist.mjs
+  s_ba27fc4a897426::t_400280bc23d6d4 291-292,317-318
+  s_ba27fc4a897426::t_1a50908d210fa3 99,101-103,136-141,146,166,236-251,261,263,272,280,285-286,293-294,311-312
+  s_ba27fc4a897426::t_9c0a663dfa1646 218-219,224,252-260,262
+  s_ba27fc4a897426::t_2354a2f18aaf8b 264
+plugins/whatsapp-relay/scripts/sync-daemon.mjs
+  s_ba27fc4a897426::t_3c77320422adfa 29
+plugins/whatsapp-relay/scripts/sync-freshness.mjs
+  s_ba27fc4a897426::t_3c77320422adfa 1-5,10-17,19-29,32-46
+  s_ba27fc4a897426::t_0dd06821a4e7df 6-9,18,30-31
+README.md
+  s_ba27fc4a897426::t_0dd06821a4e7df 32,41,90-91
+  s_ba27fc4a897426::t_f2808aaf622a8b 92-93
+AGENTS.md
+  s_ba27fc4a897426::t_0dd06821a4e7df 45
+plugins/whatsapp-relay/scripts/runtime-blocklist.test.mjs
+  s_ba27fc4a897426::t_9c0a663dfa1646 68-146
+plugins/whatsapp-relay/scripts/mcp-server.mjs
+  s_ba27fc4a897426::t_3c77320422adfa 2,112,375
+  s_ba27fc4a897426::t_400280bc23d6d4 1,285
+plugins/whatsapp-relay/scripts/sync-state.mjs
+  s_ba27fc4a897426::t_3c77320422adfa 13
+plugins/whatsapp-relay/scripts/store.mjs
+  s_ba27fc4a897426::t_0dd06821a4e7df 19
+  s_ba27fc4a897426::t_3c77320422adfa 146-155,161-164,186-187,217-231,247-248,434
+plugins/whatsapp-relay/scripts/sync-freshness.test.mjs
+  s_ba27fc4a897426::t_9c0a663dfa1646 1-20,26-80
+  s_ba27fc4a897426::t_0dd06821a4e7df 21-25
+plugins/whatsapp-relay/scripts/whatsapp-status.mjs
+  s_ba27fc4a897426::t_3c77320422adfa 1,47
+plugins/whatsapp-relay/.codex-plugin/plugin.json
+  s_ba27fc4a897426::t_0dd06821a4e7df 5,10-11,32
+plugins/whatsapp-relay/scripts/blocklist.test.mjs
+  s_ba27fc4a897426::t_c7e77ecf6a0a92 111-124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c7df8a982688e3f99d5cdf03ad40f91b03f9f5e7",
+  "prompts": {},
+  "sessions": {
+    "s_ba27fc4a897426": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25ac3-3ef2-76c2-b6b0-4dedc27cc08a",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Luis Novo <lfnovo@gmail.com>"
+    }
+  }
+}
