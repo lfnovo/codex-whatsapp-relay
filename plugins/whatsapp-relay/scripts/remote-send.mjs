@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
+import https from "node:https";
 import { once } from "node:events";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +10,20 @@ import { dataDir } from "./paths.mjs";
 
 const ipcDir = path.join(os.homedir(), ".config", "whatsapp-relay", "ipc");
 const defaultSocket = path.join(ipcDir, "send.sock");
+const pipeIdentity = "whatsapp-relay";
+const pipeTls = { minVersion: "TLSv1.3", maxVersion: "TLSv1.3", ciphers: "TLS_AES_128_GCM_SHA256" };
+
+export function readSendEndpoint(env = process.env) {
+  if (process.platform !== "win32") return { socketPath: defaultSocket };
+  const key = env.RELAY_SEND_IPC_KEY;
+  if (!/^[0-9a-f]{64}$/i.test(key ?? "")) {
+    throw new Error("Windows sending requires RELAY_SEND_IPC_KEY (32 random bytes encoded as hex)");
+  }
+  const psk = Buffer.from(key, "hex");
+  const instance = createHash("sha256").update(psk).digest("hex").slice(0, 32);
+  return { socketPath: "\\\\.\\pipe\\whatsapp-relay-send-" + instance, psk };
+}
+
 export const sendFields = {
   chatId: z.string().min(1).max(256).describe("Exact chatId returned by whatsapp_list_chats."),
   text: z.string().min(1).max(4000).refine(value => value.trim().length > 0, "Empty message"),
@@ -41,8 +56,11 @@ async function writeReceipt(file, receipt, first) {
   try {
     if (first) await fs.link(temp, file);
     else await fs.rename(temp, file);
-    const directory = await fs.open(path.dirname(file), "r");
-    try { await directory.sync(); } finally { await directory.close(); }
+    // Windows cannot fsync a directory through Node. Flush the published file
+    // before dispatch; the hard link still provides atomic first publication.
+    const windows = process.platform === "win32";
+    const published = await fs.open(windows ? file : path.dirname(file), windows ? "r+" : "r");
+    try { await published.sync(); } finally { await published.close(); }
   } finally {
     await fs.rm(temp, {force:true});
   }
@@ -84,10 +102,10 @@ export function createSendHandler({ reader, connectedSocket, directory = path.jo
   };
 }
 
-export async function listenForSends(handleSend, socketPath = defaultSocket) {
-  // The daemon calls this only after acquiring exclusive ownership.
-  await fs.mkdir(path.dirname(socketPath), {recursive:true, mode:0o700});
-  const parent = await fs.lstat(path.dirname(socketPath));
+async function prepareUnixSocket(socketPath) {
+  const directory = path.dirname(socketPath);
+  await fs.mkdir(directory, {recursive:true, mode:0o700});
+  const parent = await fs.lstat(directory);
   if (!parent.isDirectory() || parent.uid !== process.getuid() || (parent.mode & 0o077)) {
     throw new Error("The send socket requires a private directory owned by the service user");
   }
@@ -96,7 +114,12 @@ export async function listenForSends(handleSend, socketPath = defaultSocket) {
   });
   if (stale && !stale.isSocket()) throw new Error("Send socket path already in use");
   if (stale) await fs.unlink(socketPath);
-  const server = http.createServer(async (req, res) => {
+}
+
+export async function listenForSends(handleSend, { socketPath, psk } = readSendEndpoint()) {
+  // The daemon calls this only after acquiring exclusive ownership.
+  if (!psk) await prepareUnixSocket(socketPath);
+  const receive = async (req, res) => {
     if (req.method !== "POST" || req.url !== "/send") return res.writeHead(404).end();
     try {
       const chunks = [];
@@ -112,17 +135,38 @@ export async function listenForSends(handleSend, socketPath = defaultSocket) {
     } catch {
       res.writeHead(503).end();
     }
-  });
+  };
+  const server = psk
+    ? https.createServer({ ...pipeTls, handshakeTimeout: 5000,
+      pskCallback: (_socket, identity) => identity === pipeIdentity ? psk : null }, receive)
+    : http.createServer(receive);
   server.listen(socketPath);
   await once(server, "listening");
-  await fs.chmod(socketPath, 0o600);
+  if (!psk) {
+    try {
+      await fs.chmod(socketPath, 0o600);
+    } catch (error) {
+      server.close();
+      throw error;
+    }
+  }
   return server;
 }
 
-export function submitToDaemon(input, socketPath = defaultSocket) {
+export function submitToDaemon(input, { socketPath, psk } = readSendEndpoint()) {
+  const options = { socketPath, path: "/send", method: "POST", agent: false,
+    headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(25_000) };
+  if (psk) {
+    Object.assign(options, pipeTls, {
+      // A peer must prove the shared key. A trusted certificate is not a fallback.
+      checkServerIdentity: (_hostname, certificate) => {
+        if (certificate.raw) return new Error("The send pipe requires shared-key authentication");
+      },
+      pskCallback: () => ({ psk, identity: pipeIdentity })
+    });
+  }
   return new Promise(resolve => {
-    const req = http.request({socketPath, path:"/send", method:"POST", agent:false,
-      headers:{"Content-Type":"application/json"}, signal:AbortSignal.timeout(25_000)}, res => {
+    const req = (psk ? https : http).request(options, res => {
       let body = "";
       res.setEncoding("utf8");
       res.on("data", chunk => { body += chunk; });

@@ -69,6 +69,16 @@ To send, use the exact `chatId` from `whatsapp_list_chats`, the authorized text 
 
 `submitted` means the WhatsApp library returned a message ID. Delivery and read receipts are separate. For `offline`, the caller may retry when the owner reconnects. For `unconfirmed`, keep the same UUID and check the conversation before taking further action. Do not generate a new UUID to retry an uncertain send. The private `data/send-receipts/` directory stores request fingerprints and outcomes across restarts; preserve it across migrations. Reusing a UUID for different text or a different chat returns `id_conflict`. A draft never calls this tool.
 
+### Optional sending on an existing Windows host
+
+The Windows sync daemon and MCP server use a local named pipe authenticated with a shared TLS key. Generate 32 random bytes encoded as hex and set them as `RELAY_SEND_IPC_KEY` in the private environment file used by **both** processes. Keep the key in the same restricted profile directory as the blocklist. The key is required only when `RELAY_ENABLE_SEND=true`.
+
+```powershell
+$relaySendKey = node -p "require('node:crypto').randomBytes(32).toString('hex')"
+```
+
+Use the same OAuth grant and verification steps above. On Windows, start the sync task and then the MCP task via Task Scheduler at cutover. Check that the read-only client still lists three tools and the authorized write client lists `whatsapp_send_message`. To exercise the full path with a simulated WhatsApp connection, run `node --test plugins/whatsapp-relay/scripts/remote-server.test.mjs`.
+
 ## Transfer the existing session
 
 Arrange a private SSH connection to the mini. Keep the destination auth directory empty for the first transfer. Complete the copy with the source sync-only daemon stopped and the mini's sync agent still unloaded. A second live owner on another host can replace the first. Close local tools that could open a WhatsApp socket, including the controller bridge.
