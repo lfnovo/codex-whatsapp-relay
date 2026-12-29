@@ -9,7 +9,7 @@ import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middlew
 import { InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import { createReader } from "./remote-reader.mjs";
 
-import { sendFields, submitToDaemon } from "./remote-send.mjs";
+import { readSendEndpoint, sendFields, submitToDaemon } from "./remote-send.mjs";
 
 const scope = "whatsapp.read";
 const sendScope = "whatsapp.send";
@@ -32,7 +32,9 @@ export function readConfig(env) {
   if (!subject) throw new Error("Configure the owner's RELAY_OAUTH_SUBJECT");
   const port = Number(env.RELAY_PORT ?? 8787);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid RELAY_PORT");
-  return { resource, issuer: env.RELAY_OAUTH_ISSUER, jwks, subject, port, sendEnabled: env.RELAY_ENABLE_SEND === "true" };
+  const sendEnabled = env.RELAY_ENABLE_SEND === "true";
+  const sendEndpoint = sendEnabled ? readSendEndpoint(env) : undefined;
+  return { resource, issuer: env.RELAY_OAUTH_ISSUER, jwks, subject, port, sendEnabled, sendEndpoint };
 }
 
 function toolServer(reader, send) {
@@ -69,7 +71,8 @@ function toolServer(reader, send) {
   return server;
 }
 
-export function createRemoteApp(config, reader = createReader(), keys = createRemoteJWKSet(config.jwks), send = submitToDaemon) {
+export function createRemoteApp(config, reader = createReader(), keys = createRemoteJWKSet(config.jwks),
+  send = args => submitToDaemon(args, config.sendEndpoint)) {
   const { resource, issuer, subject } = config;
   const metadataPath = "/.well-known/oauth-protected-resource/mcp";
   const app = createMcpExpressApp({ allowedHosts: ["127.0.0.1", "localhost", resource.hostname] });
